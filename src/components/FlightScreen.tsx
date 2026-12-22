@@ -4,6 +4,8 @@ import {
   ArrowRight,
   Coins,
   Compass,
+  Maximize2,
+  Minimize2,
   Pause,
   Play,
   RotateCcw,
@@ -71,6 +73,21 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
   const gustPulseRef = useRef(0);
 
   const [paused, setPaused] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const toggleFullscreen = useCallback(() => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
   const [hud, setHud] = useState<HudSnapshot>(() => ({
     altM: 0,
     iasKt: 0,
@@ -334,6 +351,12 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
     },
   ];
 
+  const activeStepIdx = checklistSteps.findIndex((s) => !s.done);
+  const activeStepText =
+    activeStepIdx >= 0
+      ? `${activeStepIdx + 1}/4: ${checklistSteps[activeStepIdx].label}`
+      : 'Landing Complete!';
+
   const nextMission = MISSIONS.find((m) => m.id === mission.id + 1);
 
   return (
@@ -341,7 +364,7 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
       {/* Full-Bleed Tactical Cyber-Vector Flight Canvas */}
       <canvas ref={canvasRef} className="flight-canvas" />
 
-      {/* TOP-LEFT: Fuel, Mission Selector & Level 1 Flight Guide */}
+      {/* TOP-LEFT: Fuel, Mission Selector & Level 1 Flight Guide (Desktop/Tablet) */}
       <div className="hud-top-left">
         <div className="hud-fuel-panel">
           <div className="hud-fuel-bar-track">
@@ -389,7 +412,7 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
         </div>
       </div>
 
-      {/* TOP-CENTER: Chamfered Tactical Telemetry Bar (ALT / IAS / COINS + STABILITY PILL) */}
+      {/* TOP-CENTER: Chamfered Tactical Telemetry Bar (ALT / IAS / V/S / COINS + STABILITY PILL) */}
       <div className="hud-top-center">
         <div className="hud-telemetry-bar">
           <div className="tel-item">
@@ -405,11 +428,16 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
           <div className="tel-item">
             <span className="tel-label">V/S</span>
             <span className={`tel-val ${hud.vyMs < -mission.maxLandingSinkMs ? 'text-coral' : ''}`}>
-              {hud.vyMs >= 0 ? `+${hud.vyMs}` : hud.vyMs} m/s
+              {hud.vyMs >= 0 ? `+${hud.vyMs}` : hud.vyMs}
             </span>
           </div>
-          <div className="tel-divider" />
-          <div className="tel-item coins-item">
+          <div className="tel-divider tel-fuel-mobile" />
+          <div className="tel-item tel-fuel-mobile">
+            <span className="tel-label">FUEL</span>
+            <span className="tel-val text-cyan">{hud.fuelPct}%</span>
+          </div>
+          <div className="tel-divider tel-coins-desktop" />
+          <div className="tel-item coins-item tel-coins-desktop">
             <Coins size={15} className="icon-gold" />
             <span className="tel-val text-lime">{save.coins.toLocaleString()}</span>
           </div>
@@ -417,12 +445,14 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
 
         <div className={`stability-pill ${stabilityColorClass}`}>
           STABILITY: {metrics.stabilityLabel}
-          {metrics.shortPeriod.zeta < 0.35 && ' — HIGH OSCILLATION!'}
+          {metrics.shortPeriod.zeta < 0.35 && (
+            <span className="stability-extra"> — HIGH OSCILLATION!</span>
+          )}
         </div>
 
         {/* Route Progress Strip */}
         <div className="route-progress-strip">
-          <span>{mission.origin}</span>
+          <span className="route-origin-label">{mission.origin}</span>
           <div className="route-track">
             <div className="route-fill" style={{ width: `${hud.progressPct}%` }} />
             <div className="route-plane-dot" style={{ left: `${hud.progressPct}%` }} />
@@ -432,11 +462,14 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
           </span>
         </div>
 
+        {/* Compact Mobile Objective Hint (shown when desktop mission box is hidden) */}
+        <div className="mobile-step-hint">{activeStepText}</div>
+
         {(hud.stallWarning || hud.overspeedWarning) && (
           <div className="flight-warning-banner">
-            <AlertTriangle size={15} />
+            <AlertTriangle size={14} />
             {hud.stallWarning
-              ? 'STALL WARNING — INCREASE THROTTLE / LOWER NOSE'
+              ? 'STALL — ADD THROTTLE / LOWER NOSE'
               : 'OVERSPEED — REDUCE THROTTLE'}
           </div>
         )}
@@ -478,6 +511,14 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
             title="Test Wind Gust Impulse"
           >
             <Wind size={14} />
+          </button>
+          <button
+            id="btn-flight-fullscreen"
+            className="hud-icon-btn"
+            onClick={toggleFullscreen}
+            title="Toggle Fullscreen"
+          >
+            {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
           </button>
           <button
             id="btn-flight-hangar"
@@ -548,9 +589,11 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
           <span className="reticle-arrow down">▼ DIVE</span>
           <div
             className="pitch-puck"
-            style={{
-              transform: `translate(-50%, calc(-50% + ${-hud.pitchCmd * 42}px))`,
-            }}
+            style={
+              {
+                '--pitch-cmd': hud.pitchCmd,
+              } as React.CSSProperties
+            }
           />
         </div>
         <div className="pitch-footer-hint">DRAG / ↑·↓ • {activeSpec.code}</div>
@@ -715,14 +758,19 @@ function renderFlightScene(
   save: GameSaveState,
   metrics: AeroMetrics
 ): void {
-  // World-to-screen mapping:
-  // Aircraft stays horizontally near ~36% width; vertically smooth-tracks altitude while keeping ground grounded!
-  const pxPerM = 0.58;
-  const groundBaseY = h * 0.78;
-  const camX = sim.x - w * 0.34 / pxPerM;
-  const camAlt = Math.max(0, sim.alt - 90);
+  // Adaptive world-to-screen mapping for Desktop, Portrait Phone (e.g. S25 Ultra), and Landscape Phone:
+  const isPortrait = w < h;
+  const isShortLandscape = !isPortrait && h < 450;
+
+  const pxPerM = isPortrait ? 0.42 : isShortLandscape ? 0.48 : 0.58;
+  const groundBaseY = isPortrait ? h * 0.62 : isShortLandscape ? h * 0.80 : h * 0.78;
+  const anchorFrac = isPortrait ? 0.42 : isShortLandscape ? 0.43 : 0.34;
+  const altScale = isPortrait ? 0.46 : isShortLandscape ? 0.42 : 0.62;
+
+  const camX = sim.x - (w * anchorFrac) / pxPerM;
+  const camAlt = Math.max(0, sim.alt - (isShortLandscape ? 60 : 90));
   const worldToX = (wx: number) => (wx - camX) * pxPerM;
-  const worldToY = (wAlt: number) => groundBaseY - (wAlt - camAlt) * 0.62;
+  const worldToY = (wAlt: number) => groundBaseY - (wAlt - camAlt) * altScale;
 
   // 1. Twilight Midnight-Navy to Sunset-Coral Sky Gradient (Option B!)
   const skyGrad = ctx.createLinearGradient(0, 0, 0, h);
@@ -854,8 +902,12 @@ function renderFlightScene(
 
   // 6. Player Aircraft (Centered horizontally at worldToX(sim.x), animated & morphing!)
   const planeX = worldToX(sim.x);
-  const planeY = worldToY(sim.alt) - 18;
-  const planeScale = clamp(Math.min(w, h) / 680, 0.82, 1.25);
+  const planeY = worldToY(sim.alt) - (isShortLandscape ? 14 : 18);
+  const planeScale = isPortrait
+    ? clamp(w / 470, 0.72, 0.96)
+    : isShortLandscape
+      ? clamp(h / 410, 0.66, 0.90)
+      : clamp(Math.min(w, h) / 680, 0.82, 1.25);
 
   // Ground shadow when close to runway
   if (sim.alt < 90) {

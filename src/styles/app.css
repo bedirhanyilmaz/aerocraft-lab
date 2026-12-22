@@ -38,6 +38,7 @@ body,
   padding: 0;
   width: 100%;
   height: 100%;
+  height: 100dvh;
   background: var(--bg-deep);
   color: var(--text-main);
   font-family: var(--font-ui);
@@ -799,7 +800,28 @@ body,
   background: radial-gradient(circle at 35% 35%, #b8faff 0%, var(--cyan) 55%, #0c789c 100%);
   border: 2.5px solid var(--ink);
   box-shadow: 0 0 14px rgba(38, 232, 255, 0.85);
+  transform: translate(-50%, calc(-50% - var(--pitch-cmd, 0) * var(--pitch-travel, 42px)));
   pointer-events: none;
+}
+
+.tel-fuel-mobile,
+.mobile-step-hint {
+  display: none;
+}
+
+.mobile-step-hint {
+  padding: 3px 10px;
+  background: rgba(7, 17, 30, 0.84);
+  border: 1px solid rgba(38, 232, 255, 0.35);
+  border-radius: 99px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--cyan);
+  white-space: nowrap;
+  max-width: 92vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pitch-footer-hint {
@@ -2189,7 +2211,7 @@ button:disabled {
 }
 
 /* ============================================================================
-   RESPONSIVE ADJUSTMENTS
+   RESPONSIVE ADJUSTMENTS (Tablet, Mobile Portrait & Mobile Landscape)
    ============================================================================ */
 
 @media (max-width: 1200px) {
@@ -2203,24 +2225,548 @@ button:disabled {
   }
 }
 
-@media (max-width: 960px) {
+/* Tablet & Mobile general lab layout */
+@media (max-width: 960px), (max-height: 540px) {
+  .app-shell.mode-lab .main-stage {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
   .design-lab-grid {
     grid-template-columns: 1fr;
-    overflow-y: auto;
+    height: auto;
+    overflow: visible;
+    padding: 10px;
+    gap: 10px;
   }
+
+  .lab-panel-center {
+    order: -1;
+  }
+
   .lab-panel-left,
   .lab-panel-right {
-    max-height: 440px;
+    max-height: none;
+    overflow: visible;
   }
+
+  .param-list-scroll {
+    overflow: visible;
+  }
+
   .blueprint-viewport-wrap {
-    min-height: 320px;
+    min-height: 290px;
   }
+
   .tf-equation-grid,
   .admin-lower-grid,
   .commission-grid {
     grid-template-columns: 1fr;
   }
+
   .hud-mission-box {
     display: none;
   }
+
+  .flight-debrief-card,
+  .pause-card {
+    max-height: 88dvh;
+    overflow-y: auto;
+    padding: 14px 16px;
+  }
 }
+
+/* MOBILE LANDSCAPE (e.g. Galaxy S25 Ultra landscape ~800-930px wide x 310-430px tall) */
+@media (max-height: 520px) and (min-width: 560px) {
+  .top-nav-bar {
+    height: 40px;
+    min-height: 40px;
+    padding: 0 8px;
+    gap: 6px;
+  }
+
+  .brand-title {
+    font-size: 13px;
+    white-space: nowrap;
+  }
+
+  .brand-sub {
+    display: none;
+  }
+
+  .nav-tabs {
+    gap: 4px;
+    flex: 1;
+    justify-content: center;
+    min-width: 0;
+  }
+
+  .nav-tab {
+    height: 28px;
+    padding: 0 10px;
+    font-size: 11px;
+    gap: 4px;
+    clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+    white-space: nowrap;
+  }
+
+  .nav-right-cluster {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .nav-coins-box {
+    padding: 3px 8px;
+    gap: 5px;
+  }
+
+  .nav-coins-box strong {
+    font-size: 12px;
+  }
+
+  .nav-coins-box span {
+    display: none;
+  }
+
+  .btn-test-flight {
+    height: 28px;
+    padding: 0 10px;
+    font-size: 11px;
+    gap: 4px;
+    white-space: nowrap;
+  }
+
+  /* Flight HUD compact landscape: zero overlap between top HUD & side controls */
+  .hud-top-left,
+  .mini-scope-card,
+  .hud-nav-pill,
+  .tel-coins-desktop,
+  .stability-extra {
+    display: none;
+  }
+
+  .tel-fuel-mobile {
+    display: flex;
+  }
+
+  .hud-top-center {
+    top: 5px;
+    gap: 3px;
+  }
+
+  .hud-telemetry-bar {
+    padding: 3px 14px;
+    gap: 9px;
+  }
+
+  .tel-label {
+    font-size: 9px;
+  }
+
+  .tel-val {
+    font-size: 12px;
+  }
+
+  .tel-divider {
+    height: 12px;
+  }
+
+  .stability-pill {
+    font-size: 10px;
+    padding: 1px 10px;
+  }
+
+  .route-progress-strip {
+    padding: 2px 9px;
+    font-size: 9px;
+    gap: 6px;
+  }
+
+  .route-track {
+    width: 92px;
+  }
+
+  .mobile-step-hint {
+    display: block;
+    font-size: 9.5px;
+    padding: 2px 8px;
+  }
+
+  .hud-top-right {
+    top: 6px;
+    right: 8px;
+  }
+
+  .hud-icon-btn {
+    width: 28px;
+    height: 28px;
+  }
+
+  /* Compact bottom-left Throttle & bottom-right Pitch Stick */
+  .control-throttle-wrap {
+    bottom: 8px;
+    left: 8px;
+    padding: 8px 10px;
+    gap: 8px;
+    border-radius: 8px;
+  }
+
+  .throttle-rail {
+    width: 22px;
+    height: 94px;
+  }
+
+  .throttle-thumb {
+    left: -6px;
+    right: -6px;
+    height: 16px;
+  }
+
+  .ctrl-label {
+    font-size: 10px;
+  }
+
+  .ctrl-big-val {
+    font-size: 18px;
+  }
+
+  .ctrl-key-hint {
+    display: none;
+  }
+
+  .throttle-presets {
+    margin-top: 3px;
+    gap: 3px;
+  }
+
+  .throttle-presets button {
+    padding: 2px 5px;
+    font-size: 9px;
+  }
+
+  .control-pitch-wrap {
+    bottom: 8px;
+    right: 8px;
+    padding: 6px 10px;
+    gap: 3px;
+    border-radius: 10px;
+    --pitch-travel: 28px;
+  }
+
+  .pitch-header-tag {
+    font-size: 10px;
+  }
+
+  .pitch-reticle {
+    width: 92px;
+    height: 92px;
+  }
+
+  .reticle-ring-inner {
+    inset: 14px;
+  }
+
+  .reticle-arrow {
+    font-size: 8px;
+  }
+
+  .pitch-puck {
+    width: 22px;
+    height: 22px;
+  }
+
+  .pitch-footer-hint {
+    display: none;
+  }
+}
+
+/* MOBILE PORTRAIT & NARROW SCREENS (e.g. Galaxy S25 Ultra portrait ~384-430px wide) */
+@media (max-width: 720px) and (orientation: portrait), (max-width: 559px) {
+  .top-nav-bar {
+    height: auto;
+    min-height: 0;
+    flex-wrap: wrap;
+    padding: 6px 10px;
+    gap: 6px;
+  }
+
+  .brand-block {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 6px;
+  }
+
+  .brand-title {
+    font-size: 14px;
+    white-space: nowrap;
+  }
+
+  .brand-sub {
+    font-size: 9px;
+  }
+
+  .nav-right-cluster {
+    gap: 6px;
+    margin-left: auto;
+  }
+
+  .nav-coins-box {
+    padding: 3px 8px;
+    gap: 5px;
+  }
+
+  .nav-coins-box strong {
+    font-size: 12px;
+  }
+
+  .nav-coins-box span {
+    display: none;
+  }
+
+  .btn-test-flight {
+    height: 30px;
+    padding: 0 10px;
+    font-size: 11px;
+    gap: 4px;
+    white-space: nowrap;
+  }
+
+  .nav-tabs {
+    order: 3;
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+  }
+
+  .nav-tab {
+    height: 30px;
+    padding: 0 4px;
+    font-size: 10px;
+    gap: 4px;
+    justify-content: center;
+    clip-path: none;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+
+  .nav-tab svg {
+    width: 12px;
+    height: 12px;
+    flex-shrink: 0;
+  }
+
+  /* Portrait Flight HUD: cleanly stacked top strip with zero collisions */
+  .hud-top-left,
+  .mini-scope-card,
+  .hud-nav-pill,
+  .tel-coins-desktop,
+  .stability-extra {
+    display: none;
+  }
+
+  .tel-fuel-mobile {
+    display: flex;
+  }
+
+  .hud-top-center {
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    transform: none;
+    width: auto;
+    gap: 5px;
+  }
+
+  .hud-telemetry-bar {
+    width: 100%;
+    justify-content: space-around;
+    clip-path: none;
+    border-radius: 6px;
+    padding: 5px 8px;
+    gap: 4px;
+  }
+
+  .tel-item {
+    gap: 4px;
+  }
+
+  .tel-label {
+    font-size: 9px;
+  }
+
+  .tel-val {
+    font-size: 12px;
+  }
+
+  .tel-divider {
+    height: 12px;
+  }
+
+  .stability-pill {
+    font-size: 10.5px;
+    padding: 2px 10px;
+  }
+
+  .route-progress-strip {
+    width: 100%;
+    justify-content: center;
+    padding: 3px 10px;
+    font-size: 9.5px;
+  }
+
+  .route-origin-label {
+    max-width: 100px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .route-track {
+    flex: 1;
+    max-width: 140px;
+  }
+
+  .mobile-step-hint {
+    display: block;
+  }
+
+  /* Quick action icon buttons sit neatly under the top HUD strip on the right */
+  .hud-top-right {
+    top: 128px;
+    right: 8px;
+  }
+
+  .hud-icon-btn {
+    width: 30px;
+    height: 30px;
+  }
+
+  /* Portrait Bottom Controls: clean gap between Throttle & Pitch, well below the raised runway */
+  .control-throttle-wrap {
+    bottom: 10px;
+    left: 10px;
+    padding: 9px 10px;
+    gap: 8px;
+    border-radius: 9px;
+  }
+
+  .throttle-rail {
+    width: 22px;
+    height: 106px;
+  }
+
+  .throttle-thumb {
+    left: -6px;
+    right: -6px;
+    height: 16px;
+  }
+
+  .ctrl-label {
+    font-size: 10px;
+  }
+
+  .ctrl-big-val {
+    font-size: 20px;
+  }
+
+  .ctrl-key-hint {
+    display: none;
+  }
+
+  .throttle-presets {
+    margin-top: 4px;
+    gap: 3px;
+  }
+
+  .throttle-presets button {
+    padding: 3px 5px;
+    font-size: 9px;
+  }
+
+  .control-pitch-wrap {
+    bottom: 10px;
+    right: 10px;
+    padding: 8px 10px;
+    gap: 4px;
+    border-radius: 10px;
+    --pitch-travel: 31px;
+  }
+
+  .pitch-header-tag {
+    font-size: 10px;
+  }
+
+  .pitch-reticle {
+    width: 102px;
+    height: 102px;
+  }
+
+  .reticle-ring-inner {
+    inset: 16px;
+  }
+
+  .reticle-arrow {
+    font-size: 8px;
+  }
+
+  .pitch-puck {
+    width: 24px;
+    height: 24px;
+  }
+
+  .pitch-footer-hint {
+    display: none;
+  }
+
+  /* Lab, Fleet, Contracts, Admin narrow-screen card grids */
+  .aircraft-class-strip {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .blueprint-top-overlay {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .blueprint-model-badge em {
+    display: none;
+  }
+
+  .blueprint-bottom-stats {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .optimization-score-deck {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .overall-opt-badge {
+    grid-column: span 2;
+  }
+
+  .debrief-stats-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .tycoon-kpi-row {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .kpi-box {
+    flex: 1;
+    min-width: 110px;
+  }
+
+  .admin-panel-layout,
+  .tycoon-page {
+    padding: 12px 10px 24px;
+  }
+
+  .unit-actions {
+    grid-template-columns: 1fr;
+  }
+}
+

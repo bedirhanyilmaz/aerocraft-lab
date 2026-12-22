@@ -795,49 +795,75 @@ export function drawHangarBlueprintAircraft(opts: BlueprintAircraftOpts): void {
   // 2. Crisp Screen-Space Holographic Engineering Callout Annotations (like Option B Hangar!)
   ctx.save();
   const s = scale;
-  // Wingspan callout
-  drawCalloutTag(
-    ctx,
-    cx + 42 * s,
-    cy - (halfSpan * isoTilt * 0.72 + 16) * s,
-    `WINGSPAN: ${params.wingspan.toFixed(1)}m`,
-    highlightParam === 'wingspan' ? LIME : CYAN
-  );
-  // Wing Area & Shape callout
-  drawCalloutTag(
-    ctx,
-    cx - 122 * s,
-    cy - (halfSpan * isoTilt * 0.45 + 18) * s,
-    `WING: ${params.wingArea.toFixed(1)}m² • ${metrics.wingShapeLabel}`,
-    highlightParam === 'wingArea' || highlightParam === 'wingSweep' ? LIME : CYAN
-  );
-  // Tail Area callout
-  drawCalloutTag(
-    ctx,
-    cx - 125 * s,
-    cy + (tailHalfSpan * isoTilt * 0.78 + 30) * s,
-    `TAIL AREA: ${params.tailArea.toFixed(1)}m²`,
-    highlightParam === 'tailArea' ? LIME : CYAN
-  );
-  // Tail Arm callout
-  drawCalloutTag(
-    ctx,
-    cx + 28 * s,
-    cy + (78) * s,
-    `TAIL ARM: ${params.tailArm.toFixed(1)}m`,
-    highlightParam === 'tailArm' ? LIME : CYAN
-  );
-  // CG Static Margin callout
   const smPct = (metrics.staticMargin * 100).toFixed(1);
   const cgColor =
     metrics.staticMargin <= 0.03 ? CORAL : metrics.staticMargin >= 0.10 && metrics.staticMargin <= 0.24 ? LIME : '#ffc845';
-  drawCalloutTag(
-    ctx,
-    cx + 95 * s,
-    cy + 24 * s,
-    `CG ${(params.cgPos * 100).toFixed(1)}% • SM ${smPct}%`,
-    cgColor
-  );
+
+  if (width < 460) {
+    // Compact non-overlapping 4-corner layout for mobile portrait blueprint canvas
+    drawCalloutTag(
+      ctx,
+      width * 0.24,
+      height - 46,
+      `SPAN ${params.wingspan.toFixed(1)}m • ${params.wingArea.toFixed(0)}m²`,
+      highlightParam === 'wingspan' || highlightParam === 'wingArea' ? LIME : CYAN
+    );
+    drawCalloutTag(
+      ctx,
+      width * 0.78,
+      height - 46,
+      `TAIL ${params.tailArea.toFixed(1)}m² • ${params.tailArm.toFixed(1)}m`,
+      highlightParam === 'tailArea' || highlightParam === 'tailArm' ? LIME : CYAN
+    );
+    drawCalloutTag(
+      ctx,
+      width * 0.5,
+      height - 18,
+      `CG ${(params.cgPos * 100).toFixed(1)}% • SM ${smPct}% • ${metrics.wingShapeLabel}`,
+      cgColor
+    );
+  } else {
+    // Wingspan callout
+    drawCalloutTag(
+      ctx,
+      cx + 42 * s,
+      cy - (halfSpan * isoTilt * 0.72 + 16) * s,
+      `WINGSPAN: ${params.wingspan.toFixed(1)}m`,
+      highlightParam === 'wingspan' ? LIME : CYAN
+    );
+    // Wing Area & Shape callout
+    drawCalloutTag(
+      ctx,
+      cx - 122 * s,
+      cy - (halfSpan * isoTilt * 0.45 + 18) * s,
+      `WING: ${params.wingArea.toFixed(1)}m² • ${metrics.wingShapeLabel}`,
+      highlightParam === 'wingArea' || highlightParam === 'wingSweep' ? LIME : CYAN
+    );
+    // Tail Area callout
+    drawCalloutTag(
+      ctx,
+      cx - 125 * s,
+      cy + (tailHalfSpan * isoTilt * 0.78 + 30) * s,
+      `TAIL AREA: ${params.tailArea.toFixed(1)}m²`,
+      highlightParam === 'tailArea' ? LIME : CYAN
+    );
+    // Tail Arm callout
+    drawCalloutTag(
+      ctx,
+      cx + 28 * s,
+      cy + 78 * s,
+      `TAIL ARM: ${params.tailArm.toFixed(1)}m`,
+      highlightParam === 'tailArm' ? LIME : CYAN
+    );
+    // CG Static Margin callout
+    drawCalloutTag(
+      ctx,
+      cx + 95 * s,
+      cy + 24 * s,
+      `CG ${(params.cgPos * 100).toFixed(1)}% • SM ${smPct}%`,
+      cgColor
+    );
+  }
   ctx.restore();
 }
 

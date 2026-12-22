@@ -18,6 +18,8 @@ import {
 import { computeAeroMetrics } from '../sim/flightDynamics';
 import { computeContractBonuses, computeFleetMissionIncome } from '../sim/flightEngine';
 
+import { soundEngine } from '../audio/soundEngine';
+
 interface FleetScreenProps {
   save: GameSaveState;
   onRenameAirline: (name: string) => void;
@@ -25,6 +27,7 @@ interface FleetScreenProps {
   onAssignRoute: (unitId: string, routeId: string) => void;
   onSyncUnitBlueprint: (unitId: string) => void;
   onUpgradeUnit: (unitId: string) => void;
+  onCollectVault: () => void;
 }
 
 export const FleetScreen: React.FC<FleetScreenProps> = ({
@@ -34,6 +37,7 @@ export const FleetScreen: React.FC<FleetScreenProps> = ({
   onAssignRoute,
   onSyncUnitBlueprint,
   onUpgradeUnit,
+  onCollectVault,
 }) => {
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(save.airlineName);
@@ -44,7 +48,7 @@ export const FleetScreen: React.FC<FleetScreenProps> = ({
 
   const classCommissionCost = (cid: AircraftClassId) => {
     const base = AIRCRAFT_CLASSES[cid].purchaseCost;
-    return base === 0 ? 1400 : Math.round(base * 0.72);
+    return base === 0 ? 900 : Math.round(base * 0.68);
   };
 
   return (
@@ -100,13 +104,28 @@ export const FleetScreen: React.FC<FleetScreenProps> = ({
             <strong className="text-cyan">{save.fleet.length} AIRCRAFT</strong>
           </div>
           <div className="kpi-box">
-            <span>PER-MISSION FLEET PAYOUT</span>
-            <strong className="text-lime">+{totalMissionIncome.toLocaleString()} COINS</strong>
+            <span>PER-FLIGHT FLEET PAYOUT</span>
+            <strong className="text-lime">+{totalMissionIncome.toLocaleString()}</strong>
           </div>
-          <div className="kpi-box">
-            <span>CONTRACT FLEET MULT</span>
-            <strong className="text-amber">{bonuses.fleetMult.toFixed(2)}×</strong>
-          </div>
+          <button
+            id="btn-collect-vault"
+            className={`vault-collect-btn ${save.airlineVaultCoins > 0 ? 'ready' : ''}`}
+            disabled={save.airlineVaultCoins <= 0}
+            onClick={() => {
+              soundEngine.playCoinCollect();
+              onCollectVault();
+            }}
+          >
+            <Coins size={18} className="icon-gold" />
+            <div>
+              <span>PASSIVE VAULT</span>
+              <strong>
+                {save.airlineVaultCoins > 0
+                  ? `COLLECT +$${save.airlineVaultCoins.toLocaleString()}`
+                  : '$0 (FILLING...)'}
+              </strong>
+            </div>
+          </button>
         </div>
       </div>
 

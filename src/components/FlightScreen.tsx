@@ -1,16 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
-  Coins,
   Compass,
+  Flame,
   Maximize2,
   Minimize2,
   Pause,
   Play,
   RotateCcw,
   Sliders,
-  Wind,
+  Sparkles,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {
   AeroMetrics,
@@ -23,6 +26,7 @@ import { AIRCRAFT_CLASSES, MISSIONS } from '../sim/aircraftCatalog';
 import { clamp, computeAeroMetrics } from '../sim/flightDynamics';
 import { createFlightSimState, FlightSimState, stepFlightSim } from '../sim/flightEngine';
 import { drawFlightAircraft } from '../render/aircraftDraw';
+import { soundEngine } from '../audio/soundEngine';
 
 interface FlightScreenProps {
   save: GameSaveState;
@@ -37,7 +41,6 @@ interface HudSnapshot {
   altM: number;
   iasKt: number;
   pitchDeg: number;
-  alphaDeg: number;
   vyMs: number;
   fuelPct: number;
   throttlePct: number;
@@ -48,7 +51,11 @@ interface HudSnapshot {
   stallWarning: boolean;
   overspeedWarning: boolean;
   onGround: boolean;
-  reachedCruise: boolean;
+  inWindBand: boolean;
+  combo: number;
+  ringsCollected: number;
+  ringsTotal: number;
+  ringCoins: number;
   result: FlightResult | null;
 }
 
@@ -74,6 +81,8 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
 
   const [paused, setPaused] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [muted, setMuted] = useState(() => soundEngine.isMuted());
+  const [showProHud, setShowProHud] = useState(false);
 
   const toggleFullscreen = useCallback(() => {
     if (!document.fullscreenElement) {
@@ -88,22 +97,33 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
     document.addEventListener('fullscreenchange', onFs);
     return () => document.removeEventListener('fullscreenchange', onFs);
   }, []);
+
+  // Stop engine audio cleanly when leaving flight screen
+  useEffect(() => {
+    return () => {
+      soundEngine.stopEngine();
+    };
+  }, []);
+
   const [hud, setHud] = useState<HudSnapshot>(() => ({
     altM: 0,
     iasKt: 0,
     pitchDeg: 0,
-    alphaDeg: 0,
     vyMs: 0,
     fuelPct: 100,
     throttlePct: 0,
     pitchCmd: 0,
     phase: 'TAKEOFF',
     progressPct: 0,
-    distToDestM: mission.distanceM + 840,
+    distToDestM: mission.distanceM + 620,
     stallWarning: false,
     overspeedWarning: false,
     onGround: true,
-    reachedCruise: false,
+    inWindBand: false,
+    combo: 0,
+    ringsCollected: 0,
+    ringsTotal: simRef.current.rings.length,
+    ringCoins: 0,
     result: null,
   }));
 
@@ -115,6 +135,7 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
   );
 
   const resetFlight = useCallback(() => {
+    soundEngine.stopEngine();
     simRef.current = createFlightSimState(save.activeClassId, mission);
     reportedResultRef.current = false;
     setPaused(false);
@@ -122,7 +143,6 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
       altM: 0,
       iasKt: 0,
       pitchDeg: 0,
-      alphaDeg: 0,
       vyMs: 0,
       fuelPct: 100,
       throttlePct: 0,
@@ -133,28 +153,35 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
       stallWarning: false,
       overspeedWarning: false,
       onGround: true,
-      reachedCruise: false,
+      inWindBand: false,
+      combo: 0,
+      ringsCollected: 0,
+      ringsTotal: simRef.current.rings.length,
+      ringCoins: 0,
       result: null,
     });
   }, [save.activeClassId, mission]);
 
-  // Reset sim whenever mission or active aircraft class/params change
   useEffect(() => {
     resetFlight();
   }, [resetFlight, activeParams]);
 
-  // Keyboard bindings (W/S throttle, ArrowUp/ArrowDown pitch, Space reset/pause)
+  // Keyboard bindings
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (['ArrowUp', 'ArrowDown', 'Space', ' '].includes(e.key)) {
         e.preventDefault();
       }
+      soundEngine.unlock();
       keysRef.current.add(e.key.toLowerCase());
       if (e.key.toLowerCase() === 'r' && !e.metaKey && !e.ctrlKey) {
         resetFlight();
       }
       if (e.key.toLowerCase() === 'p') {
         setPaused((prev) => !prev);
+      }
+      if (e.key === ' ' && simRef.current.onGround && simRef.current.throttleCmd < 0.2) {
+        simRef.current.throttleCmd = 0.9;
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -168,19 +195,19 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
     };
   }, [resetFlight]);
 
-  // Throttle pointer handler
   const updateThrottleFromClientY = useCallback((clientY: number) => {
     const el = throttleTrackRef.current;
     if (!el) return;
+    soundEngine.unlock();
     const rect = el.getBoundingClientRect();
     const norm = clamp(1 - (clientY - rect.top) / Math.max(1, rect.height), 0, 1);
     simRef.current.throttleCmd = norm;
   }, []);
 
-  // Pitch stick pointer handler (drag UP = nose UP / climb, drag DOWN = nose DOWN / dive)
   const updatePitchFromClientY = useCallback((clientY: number) => {
     const el = pitchPadRef.current;
     if (!el) return;
+    soundEngine.unlock();
     const rect = el.getBoundingClientRect();
     const centerY = rect.top + rect.height / 2;
     const norm = clamp(-(clientY - centerY) / (rect.height * 0.42), -1, 1);
@@ -189,18 +216,14 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
 
   useEffect(() => {
     const onPointerMove = (e: PointerEvent) => {
-      if (draggingThrottleRef.current) {
-        updateThrottleFromClientY(e.clientY);
-      }
-      if (draggingPitchRef.current) {
-        updatePitchFromClientY(e.clientY);
-      }
+      if (draggingThrottleRef.current) updateThrottleFromClientY(e.clientY);
+      if (draggingPitchRef.current) updatePitchFromClientY(e.clientY);
     };
     const onPointerUp = () => {
       draggingThrottleRef.current = false;
       if (draggingPitchRef.current) {
         draggingPitchRef.current = false;
-        simRef.current.pitchCmd = 0; // spring-return stick to center
+        simRef.current.pitchCmd = 0;
       }
     };
     window.addEventListener('pointermove', onPointerMove);
@@ -213,7 +236,7 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
     };
   }, [updateThrottleFromClientY, updatePitchFromClientY]);
 
-  // Main 60 FPS simulation & Tactical Cyber-Vector rendering loop
+  // 60 FPS Simulation & Juicy Cyber-Vector Renderer
   useEffect(() => {
     let rafId = 0;
     let lastTs = performance.now();
@@ -224,20 +247,17 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
       lastTs = now;
       const sim = simRef.current;
 
-      if (!paused && sim.phase !== 'COMPLETE' && sim.phase !== 'CRASHED') {
-        // Apply keyboard inputs smoothly
-        const keys = keysRef.current;
-        if (keys.has('w')) {
-          sim.throttleCmd = clamp(sim.throttleCmd + 0.65 * dt, 0, 1);
-        }
-        if (keys.has('s')) {
-          sim.throttleCmd = clamp(sim.throttleCmd - 0.65 * dt, 0, 1);
-        }
-        if (!draggingPitchRef.current) {
-          let targetPitch = 0;
-          if (keys.has('arrowup')) targetPitch += 0.9;
-          if (keys.has('arrowdown')) targetPitch -= 0.9;
-          sim.pitchCmd += (targetPitch - sim.pitchCmd) * Math.min(1, 14 * dt);
+      if (!paused) {
+        if (sim.phase !== 'COMPLETE' && sim.phase !== 'CRASHED') {
+          const keys = keysRef.current;
+          if (keys.has('w')) sim.throttleCmd = clamp(sim.throttleCmd + 0.72 * dt, 0, 1);
+          if (keys.has('s')) sim.throttleCmd = clamp(sim.throttleCmd - 0.72 * dt, 0, 1);
+          if (!draggingPitchRef.current) {
+            let targetPitch = 0;
+            if (keys.has('arrowup')) targetPitch += 0.9;
+            if (keys.has('arrowdown')) targetPitch -= 0.9;
+            sim.pitchCmd += (targetPitch - sim.pitchCmd) * Math.min(1, 14 * dt);
+          }
         }
 
         const liveMetrics = stepFlightSim(
@@ -260,30 +280,35 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
         hudTimer += dt;
         if (hudTimer >= 0.05 || sim.result) {
           hudTimer = 0;
-          const totalTrip = Math.max(1, sim.destRunwayStartX - 110);
+          const totalTrip = Math.max(1, sim.destRunwayStartX - 100);
           setHud({
             altM: Math.max(0, Math.round(sim.alt)),
             iasKt: Math.round(sim.speed * 1.94384),
             pitchDeg: Number(((sim.pitch * 180) / Math.PI).toFixed(1)),
-            alphaDeg: Number(((sim.alpha * 180) / Math.PI).toFixed(1)),
             vyMs: Number(sim.vy.toFixed(1)),
             fuelPct: Math.round((sim.fuelKg / Math.max(1, sim.fuelMaxKg)) * 100),
             throttlePct: Math.round(sim.throttleCmd * 100),
             pitchCmd: sim.pitchCmd,
             phase: sim.phase,
-            progressPct: clamp(((sim.x - 110) / totalTrip) * 100, 0, 100),
+            progressPct: clamp(((sim.x - 100) / totalTrip) * 100, 0, 100),
             distToDestM: Math.max(0, Math.round(sim.destRunwayStartX - sim.x)),
             stallWarning: sim.stallWarning,
             overspeedWarning: sim.overspeedWarning,
             onGround: sim.onGround,
-            reachedCruise: sim.reachedCruiseCorridor,
+            inWindBand: sim.inWindBand,
+            combo: sim.combo,
+            ringsCollected: sim.ringsCollected,
+            ringsTotal: sim.rings.length,
+            ringCoins: sim.ringCoins,
             result: sim.result,
           });
           onLiveStateChange?.(sim, liveMetrics);
         }
+      } else {
+        soundEngine.stopEngine();
       }
 
-      // Draw Main Flight Scene
+      // Draw Main Flight Canvas
       const canvas = canvasRef.current;
       if (canvas) {
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -298,14 +323,14 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
         if (ctx) {
           ctx.save();
           ctx.scale(dpr, dpr);
-          renderFlightScene(ctx, rect.width, rect.height, sim, mission, save, metrics);
+          renderFlightScene(ctx, rect.width, rect.height, sim, mission, save, metrics, showProHud);
           ctx.restore();
         }
       }
 
-      // Draw Top-Right Mini Live Pitch Oscilloscope
+      // Optional Pro HUD Oscilloscope
       const scope = scopeCanvasRef.current;
-      if (scope) {
+      if (scope && showProHud) {
         const ctx = scope.getContext('2d');
         if (ctx) {
           renderMiniScope(ctx, scope.width, scope.height, sim, metrics);
@@ -317,102 +342,66 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
 
     rafId = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(rafId);
-  }, [paused, save, activeParams, mission, metrics, onFlightComplete, onLiveStateChange]);
+  }, [paused, save, activeParams, mission, metrics, showProHud, onFlightComplete, onLiveStateChange]);
 
-  const stabilityColorClass =
-    metrics.stabilityLabel === 'OPTIMAL'
-      ? 'badge-lime'
-      : metrics.stabilityLabel === 'STABLE'
-        ? 'badge-cyan'
-        : metrics.stabilityLabel === 'OSCILLATORY' || metrics.stabilityLabel === 'SLUGGISH'
-          ? 'badge-amber'
-          : 'badge-coral';
+  // Crisp single-line dynamic pilot cue (replaces cluttered checklist!)
+  const dynamicPrompt = useMemo(() => {
+    if (hud.onGround && !hud.result) {
+      if (hud.phase === 'ROLLOUT') return 'BRAKING ON DECK...';
+      if (hud.iasKt < Math.round(metrics.stallSpeedKt * 0.8)) {
+        return 'PUSH THROTTLE UP TO ACCELERATE!';
+      }
+      return 'PULL PITCH ▲ TO LIFT OFF!';
+    }
+    if (hud.phase === 'APPROACH') {
+      return 'CUT THROTTLE & FLARE ON THE GREEN ×2.5 DECK!';
+    }
+    if (hud.inWindBand) {
+      return 'WIND GUST ZONE — STEADY YOUR PITCH!';
+    }
+    return 'FLY THROUGH NEON RINGS FOR COMBO COINS!';
+  }, [hud, metrics.stallSpeedKt]);
 
-  const checklistSteps = [
-    {
-      label: 'Accelerate on Runway (Throttle ≥ 70%)',
-      done: !hud.onGround || hud.iasKt >= Math.round(metrics.stallSpeedKt * 0.85),
-      active: hud.phase === 'TAKEOFF' && hud.onGround,
-    },
-    {
-      label: `Rotate & Climb to ${mission.targetAltMin}–${mission.targetAltMax}m`,
-      done: hud.reachedCruise,
-      active: hud.phase === 'CLIMB',
-    },
-    {
-      label: 'Stabilize Level Cruise to Skyport',
-      done: hud.phase === 'APPROACH' || hud.phase === 'ROLLOUT' || hud.phase === 'COMPLETE',
-      active: hud.phase === 'CRUISE',
-    },
-    {
-      label: 'Descend, Cut Throttle & Flare to Land',
-      done: hud.phase === 'COMPLETE',
-      active: hud.phase === 'APPROACH' || hud.phase === 'ROLLOUT',
-    },
-  ];
-
-  const activeStepIdx = checklistSteps.findIndex((s) => !s.done);
-  const activeStepText =
-    activeStepIdx >= 0
-      ? `${activeStepIdx + 1}/4: ${checklistSteps[activeStepIdx].label}`
-      : 'Landing Complete!';
+  const showQuickLaunch =
+    hud.onGround && hud.phase === 'TAKEOFF' && hud.throttlePct === 0 && hud.iasKt === 0 && !hud.result;
 
   const nextMission = MISSIONS.find((m) => m.id === mission.id + 1);
 
   return (
     <div className="flight-screen">
-      {/* Full-Bleed Tactical Cyber-Vector Flight Canvas */}
       <canvas ref={canvasRef} className="flight-canvas" />
 
-      {/* TOP-LEFT: Fuel, Mission Selector & Level 1 Flight Guide (Desktop/Tablet) */}
-      <div className="hud-top-left">
-        <div className="hud-fuel-panel">
-          <div className="hud-fuel-bar-track">
-            <div className="hud-fuel-bar-fill" style={{ width: `${hud.fuelPct}%` }} />
-          </div>
-          <div className="hud-fuel-meta">
-            <span>FUEL: <strong>{hud.fuelPct}%</strong></span>
-            <span className={`sys-tag ${stabilityColorClass}`}>
-              ζ={metrics.shortPeriod.zeta.toFixed(2)}
-            </span>
-          </div>
+      {/* TOP-LEFT: Clean Minimal Mission Picker + Fuel Bar */}
+      <div className="hud-top-left-slim">
+        <div className="mission-pill-compact">
+          <span className="mission-code">{mission.code}</span>
+          <select
+            id="mission-selector"
+            aria-label="Select Mission"
+            className="mission-select"
+            value={mission.id}
+            onChange={(e) => {
+              soundEngine.playUiClick();
+              onSelectMission(Number(e.target.value));
+            }}
+          >
+            {MISSIONS.map((m) => {
+              const locked = m.id > 1 && !save.hangarUnlocked;
+              return (
+                <option key={m.id} value={m.id} disabled={locked}>
+                  {m.code}: {m.destination} {locked ? '🔒' : ''}
+                </option>
+              );
+            })}
+          </select>
         </div>
-
-        <div className="hud-mission-box">
-          <div className="hud-mission-header">
-            <span className="mission-code">{mission.code}</span>
-            <select
-              id="mission-selector"
-              aria-label="Select Flight Mission"
-              className="mission-select"
-              value={mission.id}
-              onChange={(e) => onSelectMission(Number(e.target.value))}
-            >
-              {MISSIONS.map((m) => {
-                const locked = m.id > 1 && !save.hangarUnlocked;
-                return (
-                  <option key={m.id} value={m.id} disabled={locked}>
-                    {m.code}: {m.destination} {locked ? '(Complete Lvl 1)' : ''}
-                  </option>
-                );
-              })}
-            </select>
-          </div>
-          <div className="hud-checklist">
-            {checklistSteps.map((s, idx) => (
-              <div
-                key={idx}
-                className={`check-row ${s.done ? 'done' : s.active ? 'active' : ''}`}
-              >
-                <span className="check-dot">{s.done ? '✓' : idx + 1}</span>
-                <span>{s.label}</span>
-              </div>
-            ))}
-          </div>
+        <div className="fuel-slim-bar" title={`Fuel ${hud.fuelPct}%`}>
+          <div className="fuel-slim-fill" style={{ width: `${hud.fuelPct}%` }} />
+          <span>FUEL {hud.fuelPct}%</span>
         </div>
       </div>
 
-      {/* TOP-CENTER: Chamfered Tactical Telemetry Bar (ALT / IAS / V/S / COINS + STABILITY PILL) */}
+      {/* TOP-CENTER: Clean Action-First Telemetry Strip */}
       <div className="hud-top-center">
         <div className="hud-telemetry-bar">
           <div className="tel-item">
@@ -421,71 +410,78 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
           </div>
           <div className="tel-divider" />
           <div className="tel-item">
-            <span className="tel-label">IAS</span>
-            <span className="tel-val">{hud.iasKt} KT</span>
+            <span className="tel-label">SPD</span>
+            <span className="tel-val">{hud.iasKt}</span>
           </div>
           <div className="tel-divider" />
           <div className="tel-item">
-            <span className="tel-label">V/S</span>
-            <span className={`tel-val ${hud.vyMs < -mission.maxLandingSinkMs ? 'text-coral' : ''}`}>
-              {hud.vyMs >= 0 ? `+${hud.vyMs}` : hud.vyMs}
+            <span className="tel-label">RINGS</span>
+            <span className="tel-val text-cyan">
+              {hud.ringsCollected}/{hud.ringsTotal}
             </span>
           </div>
-          <div className="tel-divider tel-fuel-mobile" />
-          <div className="tel-item tel-fuel-mobile">
-            <span className="tel-label">FUEL</span>
-            <span className="tel-val text-cyan">{hud.fuelPct}%</span>
-          </div>
-          <div className="tel-divider tel-coins-desktop" />
-          <div className="tel-item coins-item tel-coins-desktop">
-            <Coins size={15} className="icon-gold" />
-            <span className="tel-val text-lime">{save.coins.toLocaleString()}</span>
+          <div className="tel-divider" />
+          <div className="tel-item">
+            <span className="tel-label">RUN</span>
+            <span className="tel-val text-lime">+{hud.ringCoins}</span>
           </div>
         </div>
 
-        <div className={`stability-pill ${stabilityColorClass}`}>
-          STABILITY: {metrics.stabilityLabel}
-          {metrics.shortPeriod.zeta < 0.35 && (
-            <span className="stability-extra"> — HIGH OSCILLATION!</span>
-          )}
-        </div>
-
-        {/* Route Progress Strip */}
+        {/* Route Progress Bar */}
         <div className="route-progress-strip">
-          <span className="route-origin-label">{mission.origin}</span>
+          <span className="route-origin-label">{mission.code}</span>
           <div className="route-track">
             <div className="route-fill" style={{ width: `${hud.progressPct}%` }} />
             <div className="route-plane-dot" style={{ left: `${hud.progressPct}%` }} />
           </div>
           <span>
-            {hud.distToDestM > 0 ? `${(hud.distToDestM / 1000).toFixed(1)} km` : 'RUNWAY'}
+            {hud.distToDestM > 0 ? `${(hud.distToDestM / 1000).toFixed(1)} km` : 'DECK'}
           </span>
         </div>
 
-        {/* Compact Mobile Objective Hint (shown when desktop mission box is hidden) */}
-        <div className="mobile-step-hint">{activeStepText}</div>
+        {/* Dynamic Single-Line Prompt OR Active Combo Streak */}
+        <div className="hud-status-row">
+          {hud.combo >= 2 && (
+            <div className="combo-streak-pill">
+              <Flame size={13} />
+              <span>COMBO ×{hud.combo}</span>
+            </div>
+          )}
+          <div className={`action-prompt-pill ${hud.inWindBand ? 'prompt-wind' : ''}`}>
+            {dynamicPrompt}
+          </div>
+        </div>
 
         {(hud.stallWarning || hud.overspeedWarning) && (
           <div className="flight-warning-banner">
             <AlertTriangle size={14} />
-            {hud.stallWarning
-              ? 'STALL — ADD THROTTLE / LOWER NOSE'
-              : 'OVERSPEED — REDUCE THROTTLE'}
+            {hud.stallWarning ? 'STALL — ADD THROTTLE / NOSE DOWN' : 'OVERSPEED — EASE THROTTLE'}
           </div>
         )}
       </div>
 
-      {/* TOP-RIGHT: Live 2nd-Order Telemetry Oscilloscope & Quick Actions */}
+      {/* TOP-RIGHT: Minimal Action Icons + Optional Pro HUD Oscilloscope */}
       <div className="hud-top-right">
-        <div className="mini-scope-card">
-          <div className="mini-scope-head">
-            <span>PITCH θ(t) LIVE</span>
-            <span>{hud.pitchDeg >= 0 ? `+${hud.pitchDeg}°` : `${hud.pitchDeg}°`}</span>
-          </div>
-          <canvas ref={scopeCanvasRef} width={178} height={58} className="mini-scope-canvas" />
-        </div>
-
         <div className="hud-quick-actions">
+          <button
+            id="btn-flight-sound"
+            className="hud-icon-btn"
+            onClick={() => setMuted(soundEngine.toggleMute())}
+            title={muted ? 'Unmute Sound' : 'Mute Sound'}
+          >
+            {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+          </button>
+          <button
+            id="btn-flight-prohud"
+            className={`hud-icon-btn ${showProHud ? 'active-cyan' : ''}`}
+            onClick={() => {
+              soundEngine.playUiClick();
+              setShowProHud((v) => !v);
+            }}
+            title="Toggle Engineering Telemetry Oscilloscope"
+          >
+            <Activity size={14} />
+          </button>
           <button
             id="btn-flight-pause"
             className="hud-icon-btn"
@@ -503,16 +499,6 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
             <RotateCcw size={14} />
           </button>
           <button
-            id="btn-flight-gust"
-            className="hud-icon-btn"
-            onClick={() => {
-              gustPulseRef.current = 1.15;
-            }}
-            title="Test Wind Gust Impulse"
-          >
-            <Wind size={14} />
-          </button>
-          <button
             id="btn-flight-fullscreen"
             className="hud-icon-btn"
             onClick={toggleFullscreen}
@@ -520,24 +506,50 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
           >
             {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
           </button>
-          <button
-            id="btn-flight-hangar"
-            className={`hud-nav-pill ${save.hangarUnlocked ? 'unlocked' : 'locked'}`}
-            onClick={() => onNavigate('design')}
-            disabled={!save.hangarUnlocked && !save.adminOverrides.unlockAllParams}
-            title={
-              save.hangarUnlocked
-                ? 'Open Aircraft Design Lab'
-                : 'Complete Level 1 test flight to unlock Design Lab'
-            }
-          >
-            <Sliders size={14} />
-            <span>{save.hangarUnlocked ? 'DESIGN LAB' : 'LAB LOCKED'}</span>
-          </button>
         </div>
+
+        {showProHud && (
+          <div className="mini-scope-card pro-visible">
+            <div className="mini-scope-head">
+              <span>PITCH θ(t) • ζ={metrics.shortPeriod.zeta.toFixed(2)}</span>
+              <span>{hud.pitchDeg >= 0 ? `+${hud.pitchDeg}°` : `${hud.pitchDeg}°`}</span>
+            </div>
+            <canvas ref={scopeCanvasRef} width={186} height={58} className="mini-scope-canvas" />
+          </div>
+        )}
       </div>
 
-      {/* BOTTOM-LEFT: Tactical Cyber-Vector Vertical THROTTLE Control (Option B!) */}
+      {/* INSTANT 1-TAP TAKEOFF LAUNCHER (Appears when parked at 0% throttle) */}
+      {showQuickLaunch && (
+        <div className="quick-launch-banner">
+          <div className="ql-title">
+            <Sparkles size={15} className="text-lime" />
+            <span>
+              {mission.code}: {mission.title}
+            </span>
+          </div>
+          {mission.id === 1 && !save.hangarUnlocked && (
+            <p className="ql-note">
+              Factory trim is bouncy! Fly through the <strong>Neon Rings</strong> and try to land on the{' '}
+              <strong className="text-lime">Green Deck</strong> — then unlock the Design Lab to fix it!
+            </p>
+          )}
+          <button
+            id="btn-quick-launch"
+            className="btn-quick-launch"
+            onClick={() => {
+              soundEngine.unlock();
+              soundEngine.playUpgrade();
+              simRef.current.throttleCmd = 0.92;
+            }}
+          >
+            <Flame size={16} />
+            <span>IGNITE ENGINES & TAKE OFF!</span>
+          </button>
+        </div>
+      )}
+
+      {/* BOTTOM-LEFT: Tactical Cyber-Vector Vertical THROTTLE */}
       <div className="control-throttle-wrap">
         <div
           ref={throttleTrackRef}
@@ -562,16 +574,37 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
           <span className="ctrl-big-val">{hud.throttlePct}%</span>
           <span className="ctrl-key-hint">DRAG / W·S</span>
           <div className="throttle-presets">
-            <button onClick={() => (simRef.current.throttleCmd = 0)}>IDLE</button>
-            <button onClick={() => (simRef.current.throttleCmd = 0.65)}>CRZ</button>
-            <button onClick={() => (simRef.current.throttleCmd = 1)}>MAX</button>
+            <button
+              onClick={() => {
+                soundEngine.unlock();
+                simRef.current.throttleCmd = 0;
+              }}
+            >
+              IDLE
+            </button>
+            <button
+              onClick={() => {
+                soundEngine.unlock();
+                simRef.current.throttleCmd = 0.65;
+              }}
+            >
+              CRZ
+            </button>
+            <button
+              onClick={() => {
+                soundEngine.unlock();
+                simRef.current.throttleCmd = 1;
+              }}
+            >
+              MAX
+            </button>
           </div>
         </div>
       </div>
 
-      {/* BOTTOM-RIGHT: Tactical Cyber-Vector Circular PITCH / STICK Control (Option B!) */}
+      {/* BOTTOM-RIGHT: Tactical Cyber-Vector Circular PITCH / STICK */}
       <div className="control-pitch-wrap">
-        <div className="pitch-header-tag">PITCH / STICK</div>
+        <div className="pitch-header-tag">PITCH</div>
         <div
           ref={pitchPadRef}
           id="pitch-stick-pad"
@@ -585,21 +618,17 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
           <div className="reticle-ring-inner" />
           <div className="reticle-cross-h" />
           <div className="reticle-cross-v" />
-          <span className="reticle-arrow up">▲ CLIMB</span>
-          <span className="reticle-arrow down">▼ DIVE</span>
+          <span className="reticle-arrow up">▲ UP</span>
+          <span className="reticle-arrow down">▼ DOWN</span>
           <div
             className="pitch-puck"
-            style={
-              {
-                '--pitch-cmd': hud.pitchCmd,
-              } as React.CSSProperties
-            }
+            style={{ '--pitch-cmd': hud.pitchCmd } as React.CSSProperties}
           />
         </div>
         <div className="pitch-footer-hint">DRAG / ↑·↓ • {activeSpec.code}</div>
       </div>
 
-      {/* POST-FLIGHT DEBRIEF / TELEMETRY MODAL */}
+      {/* POST-FLIGHT DEBRIEF MODAL */}
       {hud.result && (
         <div className="flight-modal-backdrop">
           <div className="flight-debrief-card">
@@ -611,11 +640,13 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
                 <h2>
                   {hud.result.crashed
                     ? hud.result.tutorialComplete
-                      ? 'TEST FLIGHT LOGGED — AIRFRAME UNSTABLE'
-                      : 'LANDING INCIDENT'
-                    : hud.result.hardLanding
-                      ? 'ROUGH TOUCHDOWN — TELEMETRY CAPTURED'
-                      : 'MISSION COMPLETE'}
+                      ? 'TEST DATA LOGGED — HANGAR UNLOCKED!'
+                      : 'ROUGH CRASH — TRY AGAIN!'
+                    : hud.result.landingZone === 'PERFECT' && !hud.result.hardLanding
+                      ? 'BUTTER PERFECT LANDING! ×2.5'
+                      : hud.result.hardLanding
+                        ? 'BOUNCY TOUCHDOWN!'
+                        : 'FLIGHT COMPLETE!'}
                 </h2>
               </div>
               <div className={`grade-badge grade-${hud.result.grade.toLowerCase()}`}>
@@ -627,44 +658,48 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
 
             <div className="debrief-stats-grid">
               <div className="d-stat">
-                <span>TOUCHDOWN SINK</span>
-                <strong>{hud.result.touchdownSinkMs.toFixed(2)} m/s</strong>
+                <span>RINGS</span>
+                <strong className="text-cyan">
+                  {hud.result.ringsCollected}/{hud.result.ringsTotal}
+                </strong>
               </div>
               <div className="d-stat">
-                <span>PASSENGER COMFORT</span>
-                <strong>{hud.result.avgComfort}%</strong>
+                <span>MAX COMBO</span>
+                <strong className="text-amber">×{Math.max(1, hud.result.maxCombo)}</strong>
               </div>
               <div className="d-stat">
-                <span>FUEL REMAINING</span>
-                <strong>{hud.result.fuelRemainingPct}%</strong>
+                <span>DECK ZONE</span>
+                <strong className={hud.result.landingZone === 'PERFECT' ? 'text-lime' : ''}>
+                  {hud.result.landingZone}
+                </strong>
               </div>
               <div className="d-stat">
-                <span>SHORT-PERIOD ζ</span>
-                <strong>{metrics.shortPeriod.zeta.toFixed(2)}</strong>
+                <span>SINK RATE</span>
+                <strong>{hud.result.touchdownSinkMs.toFixed(1)} m/s</strong>
               </div>
             </div>
 
             <div className="debrief-coins-breakdown">
               <div className="coin-line">
-                <span>Mission Base / Test Telemetry</span>
+                <span>Mission / Test Telemetry</span>
                 <span>+{hud.result.baseCoins.toLocaleString()}</span>
               </div>
+              {hud.result.ringCoins > 0 && (
+                <div className="coin-line">
+                  <span>Sky Coin Rings & Combo Streak</span>
+                  <span className="text-amber">+{hud.result.ringCoins.toLocaleString()}</span>
+                </div>
+              )}
               {hud.result.smoothLandingBonus > 0 && (
                 <div className="coin-line">
-                  <span>Smooth Landing Bonus</span>
+                  <span>Precision Deck & Smooth Flare</span>
                   <span className="text-lime">+{hud.result.smoothLandingBonus.toLocaleString()}</span>
                 </div>
               )}
               {hud.result.efficiencyBonus > 0 && (
                 <div className="coin-line">
-                  <span>Aero & Fuel Efficiency Bonus</span>
+                  <span>Aero Efficiency & Fuel Bonus</span>
                   <span className="text-cyan">+{hud.result.efficiencyBonus.toLocaleString()}</span>
-                </div>
-              )}
-              {hud.result.comfortBonus > 0 && (
-                <div className="coin-line">
-                  <span>Stability & Comfort Bonus</span>
-                  <span className="text-cyan">+{hud.result.comfortBonus.toLocaleString()}</span>
                 </div>
               )}
               {hud.result.contractBonus > 0 && (
@@ -675,12 +710,12 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
               )}
               {hud.result.fleetIncome > 0 && (
                 <div className="coin-line">
-                  <span>Airline Fleet Route Income ({save.fleet.length} aircraft)</span>
+                  <span>Airline Fleet Revenue ({save.fleet.length} planes)</span>
                   <span className="text-gold">+{hud.result.fleetIncome.toLocaleString()}</span>
                 </div>
               )}
               <div className="coin-line total">
-                <span>TOTAL COINS EARNED</span>
+                <span>TOTAL EARNED</span>
                 <span className="text-lime">+{hud.result.totalCoins.toLocaleString()} COINS</span>
               </div>
             </div>
@@ -689,11 +724,14 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
               <button
                 id="btn-debrief-design"
                 className="btn-cyber-lime"
-                onClick={() => onNavigate('design')}
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  onNavigate('design');
+                }}
               >
                 <Sliders size={16} />
                 <span>
-                  {hud.result.tutorialComplete ? 'OPEN DESIGN LAB (UNLOCKED!)' : 'TUNE IN DESIGN LAB'}
+                  {hud.result.tutorialComplete ? 'UPGRADE PLANE NOW!' : 'TUNE IN HANGAR'}
                 </span>
               </button>
               <button id="btn-debrief-retry" className="btn-cyber-outline" onClick={resetFlight}>
@@ -704,7 +742,10 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
                 <button
                   id="btn-debrief-next"
                   className="btn-cyber-coral"
-                  onClick={() => onSelectMission(nextMission.id)}
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    onSelectMission(nextMission.id);
+                  }}
                 >
                   <span>NEXT: {nextMission.code}</span>
                   <ArrowRight size={16} />
@@ -720,10 +761,10 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
         <div className="flight-modal-backdrop">
           <div className="pause-card">
             <Compass size={32} className="text-cyan" />
-            <h3>FLIGHT SIM PAUSED</h3>
+            <h3>FLIGHT PAUSED</h3>
             <p>
-              Use <strong>Throttle</strong> (bottom-left or W/S) to manage speed and{' '}
-              <strong>Pitch Stick</strong> (bottom-right or ↑/↓) to climb, level out, and flare on touchdown.
+              Push <strong>THROTTLE</strong> to build speed, steer with <strong>PITCH</strong> through
+              the neon rings, and flare softly onto the green <strong>PERFECT ×2.5</strong> deck!
             </p>
             <div className="debrief-actions">
               <button className="btn-cyber-lime" onClick={() => setPaused(false)}>
@@ -746,7 +787,7 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
 };
 
 /* ============================================================================
-   TACTICAL CYBER-VECTOR FLIGHT CANVAS RENDERER (Option B Aesthetic!)
+   JUICY TACTICAL CYBER-VECTOR FLIGHT CANVAS RENDERER
    ============================================================================ */
 
 function renderFlightScene(
@@ -756,23 +797,30 @@ function renderFlightScene(
   sim: FlightSimState,
   mission: MissionSpec,
   save: GameSaveState,
-  metrics: AeroMetrics
+  metrics: AeroMetrics,
+  showProHud: boolean
 ): void {
-  // Adaptive world-to-screen mapping for Desktop, Portrait Phone (e.g. S25 Ultra), and Landscape Phone:
   const isPortrait = w < h;
   const isShortLandscape = !isPortrait && h < 450;
 
-  const pxPerM = isPortrait ? 0.42 : isShortLandscape ? 0.48 : 0.58;
+  const pxPerM = isPortrait ? 0.44 : isShortLandscape ? 0.50 : 0.62;
   const groundBaseY = isPortrait ? h * 0.62 : isShortLandscape ? h * 0.80 : h * 0.78;
-  const anchorFrac = isPortrait ? 0.42 : isShortLandscape ? 0.43 : 0.34;
-  const altScale = isPortrait ? 0.46 : isShortLandscape ? 0.42 : 0.62;
+  const anchorFrac = isPortrait ? 0.42 : isShortLandscape ? 0.42 : 0.34;
+  const altScale = isPortrait ? 0.50 : isShortLandscape ? 0.46 : 0.68;
+
+  // Apply subtle camera shake on boosts & touchdowns!
+  const shakeX = sim.screenShake > 0.1 ? (Math.random() - 0.5) * sim.screenShake : 0;
+  const shakeY = sim.screenShake > 0.1 ? (Math.random() - 0.5) * sim.screenShake : 0;
+
+  ctx.save();
+  ctx.translate(shakeX, shakeY);
 
   const camX = sim.x - (w * anchorFrac) / pxPerM;
-  const camAlt = Math.max(0, sim.alt - (isShortLandscape ? 60 : 90));
+  const camAlt = Math.max(0, sim.alt - (isShortLandscape ? 55 : 85));
   const worldToX = (wx: number) => (wx - camX) * pxPerM;
   const worldToY = (wAlt: number) => groundBaseY - (wAlt - camAlt) * altScale;
 
-  // 1. Twilight Midnight-Navy to Sunset-Coral Sky Gradient (Option B!)
+  // 1. Rich Twilight Midnight-Navy to Sunset-Coral Sky Gradient
   const skyGrad = ctx.createLinearGradient(0, 0, 0, h);
   skyGrad.addColorStop(0, '#071226');
   skyGrad.addColorStop(0.32, '#132444');
@@ -780,30 +828,35 @@ function renderFlightScene(
   skyGrad.addColorStop(0.80, '#b55f6b');
   skyGrad.addColorStop(1, '#e89b6e');
   ctx.fillStyle = skyGrad;
-  ctx.fillRect(0, 0, w, h);
+  ctx.fillRect(-20, -20, w + 40, h + 40);
 
-  // Subtle stars + diagonal meteor streaks in upper twilight sky
-  ctx.fillStyle = 'rgba(225, 245, 255, 0.72)';
-  for (let i = 0; i < 34; i++) {
-    const sx = ((i * 197 + 41 - camX * 0.015) % (w + 60) + (w + 60)) % (w + 60) - 30;
-    const sy = ((i * 83 + 17) % Math.max(60, h * 0.38));
-    const r = i % 5 === 0 ? 1.8 : 1.0;
-    ctx.fillRect(sx, sy, r, r);
+  // Subtle boost flash glow when blasting through a Neon Ring!
+  if (sim.boostFlash > 0.02) {
+    ctx.fillStyle = `rgba(38, 232, 255, ${sim.boostFlash * 0.12})`;
+    ctx.fillRect(0, 0, w, h);
   }
 
-  // Stylized cartoon-inked twilight clouds (parallax)
+  // Stars
+  ctx.fillStyle = 'rgba(225, 245, 255, 0.72)';
+  for (let i = 0; i < 34; i++) {
+    const sx = (((i * 197 + 41 - camX * 0.015) % (w + 60)) + (w + 60)) % (w + 60) - 30;
+    const sy = (i * 83 + 17) % Math.max(60, h * 0.38);
+    ctx.fillRect(sx, sy, i % 5 === 0 ? 1.8 : 1.0, i % 5 === 0 ? 1.8 : 1.0);
+  }
+
+  // Stylized twilight clouds
   const cloudShift = camX * 0.06;
   for (let i = 0; i < 7; i++) {
     const cx = (((i * 290 - cloudShift) % (w + 360)) + (w + 360)) % (w + 360) - 180;
     const cy = h * (0.16 + (i % 3) * 0.11) + camAlt * 0.08;
-    drawCartoonCloud(ctx, cx, cy, 0.75 + (i % 3) * 0.25);
+    drawCartoonCloud(ctx, cx, cy, 0.72 + (i % 3) * 0.22);
   }
 
-  // 2. Distant Geometric Cyberpunk Skyline Silhouette (parallax, Option B coral/cyan/lime towers!)
+  // 2. Cyberpunk Skyline Silhouette
   const horizonY = clamp(worldToY(0) - 6, h * 0.45, h + 180);
   drawCyberSkyline(ctx, w, horizonY, camX * 0.14);
 
-  // 3. Shimmering Twilight Coastal Ocean below horizon
+  // 3. Coastal Ocean
   if (horizonY < h) {
     const seaGrad = ctx.createLinearGradient(0, horizonY, 0, h);
     seaGrad.addColorStop(0, '#1f3758');
@@ -812,7 +865,6 @@ function renderFlightScene(
     ctx.fillStyle = seaGrad;
     ctx.fillRect(0, horizonY, w, h - horizonY);
 
-    // Sunset water shimmer bands
     ctx.strokeStyle = 'rgba(244, 152, 118, 0.22)';
     ctx.lineWidth = 2;
     for (let i = 0; i < 9; i++) {
@@ -825,61 +877,113 @@ function renderFlightScene(
     }
   }
 
-  // 4. Holographic Cruise Corridor & Approach Glide-Slope Markers
-  const corrTopY = worldToY(mission.targetAltMax);
-  const corrBotY = worldToY(mission.targetAltMin);
-  const corrStartX = worldToX(sim.departureRunwayEndX + 250);
-  const corrEndX = worldToX(sim.destRunwayStartX - 1150);
-
-  if (corrEndX > 0 && corrStartX < w) {
+  // 4. Kinetic Speed Lines when flying fast (gives exhilarating speed sensation!)
+  if (sim.speed > 32) {
+    const intensity = clamp((sim.speed - 32) / 90, 0, 1);
     ctx.save();
-    ctx.fillStyle = 'rgba(38, 232, 255, 0.06)';
-    ctx.fillRect(corrStartX, corrTopY, corrEndX - corrStartX, corrBotY - corrTopY);
-    ctx.strokeStyle = 'rgba(38, 232, 255, 0.34)';
-    ctx.setLineDash([10, 8]);
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(corrStartX, corrTopY);
-    ctx.lineTo(corrEndX, corrTopY);
-    ctx.moveTo(corrStartX, corrBotY);
-    ctx.lineTo(corrEndX, corrBotY);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    ctx.font = '700 11px "JetBrains Mono", monospace';
-    ctx.fillStyle = 'rgba(38, 232, 255, 0.78)';
-    ctx.fillText(
-      `CRUISE CORRIDOR ${mission.targetAltMin}m – ${mission.targetAltMax}m`,
-      Math.max(16, corrStartX + 12),
-      corrTopY - 8
-    );
+    ctx.strokeStyle = `rgba(180, 244, 255, ${0.1 + intensity * 0.22})`;
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < 12; i++) {
+      const lx = (((i * 213 - sim.time * (320 + sim.speed * 5)) % (w + 240)) + (w + 240)) % (w + 240) - 120;
+      const ly = ((i * 97 + 43) % Math.max(100, h * 0.72));
+      ctx.beginPath();
+      ctx.moveTo(lx, ly);
+      ctx.lineTo(lx - (35 + intensity * 75), ly);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
-  // Approach Glide-Slope Beacon Gates leading down to destination runway
-  const destTouchX = sim.destRunwayStartX + 120;
-  for (let g = 1; g <= 5; g++) {
-    const gxWorld = destTouchX - g * 280;
-    const gAlt = g * 58;
-    const gx = worldToX(gxWorld);
-    const gy = worldToY(gAlt);
-    if (gx > -40 && gx < w + 40 && gy > -60 && gy < h + 60) {
-      ctx.save();
-      ctx.strokeStyle = g === 1 ? 'rgba(157, 255, 71, 0.85)' : 'rgba(38, 232, 255, 0.6)';
-      ctx.lineWidth = 2;
+  // 5. Visible Neon Wind Shear Ribbons (players can SEE gusts coming!)
+  for (const wb of sim.windBands) {
+    const x1 = worldToX(wb.xStart);
+    const x2 = worldToX(wb.xEnd);
+    const yTop = worldToY(wb.altMax);
+    const yBot = worldToY(wb.altMin);
+    if (x2 < -40 || x1 > w + 40) continue;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(255, 77, 121, 0.06)';
+    ctx.fillRect(x1, yTop, x2 - x1, yBot - yTop);
+    ctx.strokeStyle = 'rgba(255, 110, 148, 0.45)';
+    ctx.lineWidth = 1.8;
+    for (let r = 0; r < 5; r++) {
+      const ry = yTop + ((r + 0.5) / 5) * (yBot - yTop);
       ctx.beginPath();
-      ctx.moveTo(gx - 8, gy - 24);
-      ctx.lineTo(gx + 8, gy - 24);
-      ctx.moveTo(gx, gy - 24);
-      ctx.lineTo(gx, gy + 24);
-      ctx.moveTo(gx - 8, gy + 24);
-      ctx.lineTo(gx + 8, gy + 24);
+      for (let sx = x1; sx <= x2; sx += 18) {
+        const wave = Math.sin(sx * 0.04 + sim.time * 8 + r * 1.4) * 7;
+        if (sx === x1) ctx.moveTo(sx, ry + wave);
+        else ctx.lineTo(sx, ry + wave);
+      }
       ctx.stroke();
-      ctx.restore();
     }
+    ctx.font = '700 10px "JetBrains Mono", monospace';
+    ctx.fillStyle = 'rgba(255, 130, 165, 0.85)';
+    ctx.fillText('≈ WIND GUST ≈', Math.max(x1 + 8, 14), yTop - 6);
+    ctx.restore();
   }
 
-  // 5. Departure Runway (Coastal Port 07) & Destination Skyport Deck
+  // 6. Subtle Dotted Sky Flight Guide connecting upcoming uncollected rings!
+  const activeRings = sim.rings.filter((r) => !r.collected && !r.missed);
+  if (activeRings.length > 0) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(38, 232, 255, 0.24)';
+    ctx.setLineDash([7, 9]);
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    for (let i = 0; i < activeRings.length; i++) {
+      const rx = worldToX(activeRings[i].x);
+      const ry = worldToY(activeRings[i].alt);
+      if (i === 0) ctx.moveTo(rx, ry);
+      else ctx.lineTo(rx, ry);
+    }
+    ctx.lineTo(worldToX(sim.destRunwayStartX + 140), worldToY(4));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // 7. Glowing Neon Sky Coin Rings!
+  for (const ring of sim.rings) {
+    if (ring.collected) continue;
+    const rx = worldToX(ring.x);
+    const ry = worldToY(ring.alt);
+    if (rx < -80 || rx > w + 80) continue;
+
+    const rPx = ring.radiusM * altScale;
+    const pulse = 0.88 + 0.12 * Math.sin(sim.time * 7 + ring.id);
+    const color =
+      ring.kind === 'gold' ? '#ffc845' : ring.kind === 'approach' ? '#9dff47' : '#26e8ff';
+
+    ctx.save();
+    ctx.globalAlpha = ring.missed ? 0.28 : 1;
+    // Outer neon halo
+    ctx.strokeStyle = color;
+    ctx.lineWidth = ring.kind === 'gold' ? 4.5 : 3.6;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 14;
+    ctx.beginPath();
+    ctx.ellipse(rx, ry, rPx * 0.34, rPx * pulse, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Inner bright core ring
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.ellipse(rx, ry, rPx * 0.26, rPx * 0.85 * pulse, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Coin emblem in center of ring
+    ctx.fillStyle = color;
+    ctx.font = '700 11px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(ring.kind === 'gold' ? '★$' : '$', rx, ry);
+    ctx.restore();
+  }
+
+  // 8. Departure & Destination Skyport Decks (Destination painted with PERFECT ×2.5 / GOOD / SAFE Zones!)
   const deckY = worldToY(0);
   drawRunwayDeck(
     ctx,
@@ -888,6 +992,7 @@ function renderFlightScene(
     deckY,
     mission.origin.toUpperCase(),
     true,
+    false,
     sim.time
   );
   drawRunwayDeck(
@@ -897,19 +1002,19 @@ function renderFlightScene(
     deckY,
     mission.destination.toUpperCase(),
     false,
+    true,
     sim.time
   );
 
-  // 6. Player Aircraft (Centered horizontally at worldToX(sim.x), animated & morphing!)
+  // 9. Player Aircraft
   const planeX = worldToX(sim.x);
   const planeY = worldToY(sim.alt) - (isShortLandscape ? 14 : 18);
   const planeScale = isPortrait
-    ? clamp(w / 470, 0.72, 0.96)
+    ? clamp(w / 460, 0.74, 0.96)
     : isShortLandscape
-      ? clamp(h / 410, 0.66, 0.90)
-      : clamp(Math.min(w, h) / 680, 0.82, 1.25);
+      ? clamp(h / 400, 0.68, 0.92)
+      : clamp(Math.min(w, h) / 680, 0.84, 1.25);
 
-  // Ground shadow when close to runway
   if (sim.alt < 90) {
     const shScale = clamp(1 - sim.alt / 90, 0.2, 1);
     ctx.save();
@@ -934,10 +1039,45 @@ function renderFlightScene(
     propAngle: sim.propAngle,
     gearCompression: sim.gearCompression,
     showGear: sim.alt < 75 || sim.onGround,
-    showVectors: save.adminOverrides.showPhysicsVectors,
+    showVectors: save.adminOverrides.showPhysicsVectors || showProHud,
     alphaRad: sim.alpha,
     time: sim.time,
   });
+
+  // 10. Neon Particle Explosions & Spark Trails
+  for (const p of sim.particles) {
+    const px = worldToX(p.x);
+    const py = worldToY(p.alt);
+    const alpha = clamp(p.life / p.maxLife, 0, 1);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(px, py, p.size * alpha + 1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 11. Floating Dopamine Coin & Celebration Popups!
+  for (const pop of sim.popups) {
+    const px = worldToX(pop.x);
+    const py = worldToY(pop.alt);
+    const alpha = clamp(pop.life / pop.maxLife, 0, 1);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = pop.big
+      ? '700 18px "Chakra Petch", sans-serif'
+      : '700 14px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#060d17';
+    ctx.strokeText(pop.text, px, py);
+    ctx.fillStyle = pop.color;
+    ctx.fillText(pop.text, px, py);
+    ctx.restore();
+  }
+
+  ctx.restore();
 }
 
 function drawCartoonCloud(ctx: CanvasRenderingContext2D, x: number, y: number, s: number): void {
@@ -1002,7 +1142,6 @@ function drawCyberSkyline(
         ctx.fill();
         ctx.stroke();
 
-        // Neon vertical edge strip
         ctx.strokeStyle = t.accent;
         ctx.lineWidth = 2;
         ctx.beginPath();
@@ -1023,79 +1162,95 @@ function drawRunwayDeck(
   y: number,
   label: string,
   hasTower: boolean,
+  isDestination: boolean,
   time: number
 ): void {
-  if (x2 < -100 || x1 > ctx.canvas.width + 200) return;
+  if (x2 < -120 || x1 > ctx.canvas.width + 200) return;
+  const len = x2 - x1;
 
   ctx.save();
-  // Elevated concrete/steel cyber-skyport deck slab
   ctx.fillStyle = '#1b2b42';
   ctx.strokeStyle = '#060c16';
   ctx.lineWidth = 2.6;
   ctx.beginPath();
-  ctx.rect(x1, y, x2 - x1, 22);
+  ctx.rect(x1, y, len, 22);
   ctx.fill();
   ctx.stroke();
 
-  // Support piers into ocean
+  // Destination Precision Landing Target Zones painted right on the deck!
+  if (isDestination) {
+    const perfW = len * 0.34;
+    const goodW = len * 0.34;
+    // PERFECT ×2.5 glowing lime strip
+    ctx.fillStyle = 'rgba(157, 255, 71, 0.36)';
+    ctx.fillRect(x1 + 2, y + 1, perfW, 12);
+    // GOOD ×1.5 cyan strip
+    ctx.fillStyle = 'rgba(38, 232, 255, 0.24)';
+    ctx.fillRect(x1 + 2 + perfW, y + 1, goodW, 12);
+
+    ctx.font = '700 10px "Chakra Petch", sans-serif';
+    ctx.fillStyle = '#9dff47';
+    ctx.fillText('★ PERFECT ×2.5 ★', x1 + 16, y + 36);
+    ctx.fillStyle = '#26e8ff';
+    ctx.fillText('GOOD ×1.5', x1 + perfW + 16, y + 36);
+  }
+
+  // Support piers
   ctx.fillStyle = '#0f1c2e';
   for (let px = x1 + 40; px < x2 - 20; px += 120) {
     ctx.fillRect(px, y + 22, 18, 220);
     ctx.strokeRect(px, y + 22, 18, 220);
   }
 
-  // Runway surface centerline dashes
+  // Centerline dashes
   ctx.strokeStyle = '#d9eeff';
-  ctx.lineWidth = 3;
-  ctx.setLineDash([22, 18]);
+  ctx.lineWidth = 2.8;
+  ctx.setLineDash([20, 16]);
   ctx.beginPath();
-  ctx.moveTo(x1 + 32, y + 9);
-  ctx.lineTo(x2 - 32, y + 9);
+  ctx.moveTo(x1 + 24, y + 9);
+  ctx.lineTo(x2 - 24, y + 9);
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Animated neon runway edge lights (lime for landing threshold, cyan along deck)
-  const pulse = 0.65 + 0.35 * Math.sin(time * 6);
-  for (let lx = x1 + 14; lx <= x2 - 14; lx += 58) {
-    const isThreshold = lx < x1 + 90;
-    ctx.fillStyle = isThreshold
+  // Animated neon runway lights
+  const pulse = 0.65 + 0.35 * Math.sin(time * 7);
+  for (let lx = x1 + 14; lx <= x2 - 14; lx += 54) {
+    const isPerfZone = isDestination && lx <= x1 + len * 0.34;
+    ctx.fillStyle = isPerfZone
       ? `rgba(157, 255, 71, ${pulse})`
       : 'rgba(38, 232, 255, 0.85)';
     ctx.beginPath();
-    ctx.arc(lx, y + 2, isThreshold ? 4 : 2.8, 0, Math.PI * 2);
+    ctx.arc(lx, y + 2, isPerfZone ? 4.2 : 2.6, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Coastal Port Control Tower silhouette
-  const towerX = hasTower ? x1 + 170 : x2 - 160;
+  // Control Tower
+  const towerX = hasTower ? x1 + 150 : x2 - 140;
   ctx.fillStyle = '#1e324d';
   ctx.strokeStyle = '#060c16';
   ctx.lineWidth = 2.2;
-  ctx.fillRect(towerX - 14, y - 72, 28, 72);
-  ctx.strokeRect(towerX - 14, y - 72, 28, 72);
+  ctx.fillRect(towerX - 14, y - 68, 28, 68);
+  ctx.strokeRect(towerX - 14, y - 68, 28, 68);
   ctx.fillStyle = '#2d4769';
   ctx.beginPath();
-  ctx.roundRect(towerX - 28, y - 96, 56, 26, 5);
+  ctx.roundRect(towerX - 26, y - 92, 52, 24, 5);
   ctx.fill();
   ctx.stroke();
-  // Glowing neon control room glass
   ctx.fillStyle = '#26e8ff';
-  ctx.fillRect(towerX - 22, y - 90, 44, 10);
-  // Coral beacon on tower spire
+  ctx.fillRect(towerX - 20, y - 86, 40, 9);
   ctx.strokeStyle = '#9bb5cf';
   ctx.beginPath();
-  ctx.moveTo(towerX, y - 96);
-  ctx.lineTo(towerX, y - 118);
+  ctx.moveTo(towerX, y - 92);
+  ctx.lineTo(towerX, y - 112);
   ctx.stroke();
   ctx.fillStyle = '#ff4d79';
   ctx.beginPath();
-  ctx.arc(towerX, y - 120, 3.2, 0, Math.PI * 2);
+  ctx.arc(towerX, y - 114, 3.2, 0, Math.PI * 2);
   ctx.fill();
 
-  // Deck signage
   ctx.font = '700 12px "Chakra Petch", sans-serif';
-  ctx.fillStyle = '#9dff47';
-  ctx.fillText(label, hasTower ? x1 + 22 : x1 + 24, y - 12);
+  ctx.fillStyle = isDestination ? '#9dff47' : '#26e8ff';
+  ctx.fillText(label, x1 + 20, y - 12);
   ctx.restore();
 }
 
@@ -1107,25 +1262,19 @@ function renderMiniScope(
   metrics: AeroMetrics
 ): void {
   ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = 'rgba(7, 17, 30, 0.72)';
+  ctx.fillStyle = 'rgba(7, 17, 30, 0.78)';
   ctx.fillRect(0, 0, w, h);
 
-  // Grid
-  ctx.strokeStyle = 'rgba(38, 232, 255, 0.14)';
+  ctx.strokeStyle = 'rgba(38, 232, 255, 0.16)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(0, h / 2);
   ctx.lineTo(w, h / 2);
-  for (let gx = 30; gx < w; gx += 30) {
-    ctx.moveTo(gx, 0);
-    ctx.lineTo(gx, h);
-  }
   ctx.stroke();
 
   const hist = sim.history;
   if (hist.length < 2) return;
 
-  // Pitch trace
   const color =
     metrics.shortPeriod.zeta < 0.38
       ? '#ff4d79'
@@ -1138,18 +1287,6 @@ function renderMiniScope(
   for (let i = 0; i < hist.length; i++) {
     const px = (i / (hist.length - 1)) * w;
     const py = h / 2 - clamp(hist[i].pitchDeg / 28, -1, 1) * (h * 0.44);
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
-  }
-  ctx.stroke();
-
-  // Command reference trace (cyan dashed)
-  ctx.strokeStyle = 'rgba(38, 232, 255, 0.6)';
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  for (let i = 0; i < hist.length; i++) {
-    const px = (i / (hist.length - 1)) * w;
-    const py = h / 2 - hist[i].pitchCmd * (h * 0.36);
     if (i === 0) ctx.moveTo(px, py);
     else ctx.lineTo(px, py);
   }

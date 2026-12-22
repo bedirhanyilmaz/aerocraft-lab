@@ -10,7 +10,7 @@ import {
   ParamUnlockState,
 } from '../types/game';
 
-export const GAME_VERSION = '1.0.1';
+export const GAME_VERSION = '1.1.0';
 
 export const PARAM_ORDER: ParamKey[] = [
   'cgPos',
@@ -289,53 +289,53 @@ export const MISSIONS: MissionSpec[] = [
   {
     id: 1,
     code: 'LVL-01',
-    title: 'Maiden Flight: Coastal Port 07',
+    title: 'Neon Ring Maiden Run',
     origin: 'Coastal Port 07',
     destination: 'Bay Deck Alpha',
-    distanceM: 3400,
-    targetAltMin: 210,
-    targetAltMax: 430,
-    runwayLengthM: 1250,
-    windStrength: 0.25,
+    distanceM: 1850,
+    targetAltMin: 150,
+    targetAltMax: 320,
+    runwayLengthM: 1150,
+    windStrength: 0.28,
     maxLandingSinkMs: 4.5,
-    baseReward: 750,
+    baseReward: 780,
     difficulty: 'TRAINING',
     description:
-      'Accelerate on the runway, rotate to climb into the cruise corridor, stabilize level flight, then descend and touch down. Warning: factory airframe has poor pitch damping!',
+      'Throttle up, blast through the neon Coin Rings, and aim for the green PERFECT landing deck! Watch out: factory CG makes your nose bounce.',
   },
   {
     id: 2,
     code: 'LVL-02',
-    title: 'Stabilized Commuter Hop',
+    title: 'Neon Spire Dash',
     origin: 'Coastal Port 07',
     destination: 'Neon Spire Strip',
-    distanceM: 4400,
-    targetAltMin: 280,
-    targetAltMax: 520,
-    runwayLengthM: 1150,
-    windStrength: 0.45,
-    maxLandingSinkMs: 3.6,
-    baseReward: 1350,
+    distanceM: 2450,
+    targetAltMin: 190,
+    targetAltMax: 380,
+    runwayLengthM: 1080,
+    windStrength: 0.48,
+    maxLandingSinkMs: 3.7,
+    baseReward: 1450,
     difficulty: 'COMMUTER',
     description:
-      'Test your tuned CG and tail area on a real commuter hop with mild coastal cross-gusts. Smooth landings multiply passenger payout.',
+      'Put your stabilized CG & tail to the test! Chain Coin Rings for ×5 Combo and slice cleanly through coastal wind ribbons.',
   },
   {
     id: 3,
     code: 'LVL-03',
-    title: 'Harbor Thermal Corridor',
+    title: 'Harbor Thermal Slalom',
     origin: 'Neon Spire Strip',
     destination: 'Kuroshio Skyport',
-    distanceM: 5600,
-    targetAltMin: 360,
-    targetAltMax: 620,
-    runwayLengthM: 1080,
+    distanceM: 3100,
+    targetAltMin: 240,
+    targetAltMax: 460,
+    runwayLengthM: 1020,
     windStrength: 0.72,
-    maxLandingSinkMs: 3.2,
-    baseReward: 2400,
+    maxLandingSinkMs: 3.3,
+    baseReward: 2550,
     difficulty: 'REGIONAL',
     description:
-      'Higher altitude cruise with gusting thermals. Optimize wing aspect ratio and damping ratio ζ to maintain fuel economy and passenger comfort.',
+      'High-value Gold Rings hover above thermal gusts. Crisp pitch damping lets you snatch every ring and nail the ×2.5 deck.',
   },
   {
     id: 4,
@@ -343,33 +343,33 @@ export const MISSIONS: MissionSpec[] = [
     title: 'Hyper-Sector Express',
     origin: 'Kuroshio Skyport',
     destination: 'Aether Deck 09',
-    distanceM: 7000,
-    targetAltMin: 440,
-    targetAltMax: 740,
-    runwayLengthM: 1020,
-    windStrength: 0.95,
-    maxLandingSinkMs: 2.9,
-    baseReward: 4200,
+    distanceM: 3750,
+    targetAltMin: 290,
+    targetAltMax: 540,
+    runwayLengthM: 960,
+    windStrength: 0.92,
+    maxLandingSinkMs: 3.0,
+    baseReward: 4400,
     difficulty: 'EXPRESS',
     description:
-      'Tight short-deck landing with strong turbulence. High cruise efficiency and crisp short-period control authority pay massive bonuses.',
+      'Fast commuter corridor with gusting wind bands and a tight skyport landing zone. Big L/D and crisp damping pay huge!',
   },
   {
     id: 5,
     code: 'LVL-05',
-    title: 'Stratos Corporate Charter',
+    title: 'Stratos VIP Grand Run',
     origin: 'Aether Deck 09',
     destination: 'Citadel Orbital Port',
-    distanceM: 8600,
-    targetAltMin: 520,
-    targetAltMax: 860,
-    runwayLengthM: 980,
-    windStrength: 1.15,
-    maxLandingSinkMs: 2.6,
-    baseReward: 7400,
+    distanceM: 4500,
+    targetAltMin: 340,
+    targetAltMax: 640,
+    runwayLengthM: 920,
+    windStrength: 1.12,
+    maxLandingSinkMs: 2.7,
+    baseReward: 7800,
     difficulty: 'STRATOS',
     description:
-      'Flagship VIP airliner contract. Demands peak aerodynamic optimization, whisper-smooth 2nd-order damping, and precision flare control.',
+      'Flagship cyber-liner run! Chain high-altitude Gold Rings, tame fierce turbulence, and butter-land on Citadel Port.',
   },
 ];
 
@@ -380,7 +380,7 @@ export const AIRLINE_ROUTES: AirlineRoute[] = [
     from: 'CP-07',
     to: 'BAY-A',
     distanceKm: 185,
-    baseYield: 360,
+    baseYield: 420,
     minScore: 30,
     demandTag: 'HIGH FREQ',
   },
@@ -390,7 +390,7 @@ export const AIRLINE_ROUTES: AirlineRoute[] = [
     from: 'CP-07',
     to: 'NSP-2',
     distanceKm: 420,
-    baseYield: 720,
+    baseYield: 820,
     minScore: 52,
     demandTag: 'BUSINESS',
   },
@@ -400,7 +400,7 @@ export const AIRLINE_ROUTES: AirlineRoute[] = [
     from: 'NSP-2',
     to: 'KRS-5',
     distanceKm: 790,
-    baseYield: 1450,
+    baseYield: 1620,
     minScore: 68,
     demandTag: 'PRIORITY',
   },
@@ -410,7 +410,7 @@ export const AIRLINE_ROUTES: AirlineRoute[] = [
     from: 'AET-9',
     to: 'CTD-1',
     distanceKm: 1480,
-    baseYield: 2900,
+    baseYield: 3200,
     minScore: 78,
     demandTag: 'LUXURY VIP',
   },
@@ -422,7 +422,7 @@ export const AVIATION_CONTRACTS: AviationContract[] = [
     name: 'SynFuel Hedge Pact',
     partner: 'Helios Bio-Jet Corp',
     description: 'Bulk synthetic aviation fuel agreement cuts operating burn and boosts efficiency rewards.',
-    signCost: 900,
+    signCost: 650,
     requirementText: 'Complete Level 1',
     effectSummary: '+20% Fuel Efficiency Bonus & -20% Burn',
     bonusType: 'fuel_save',
@@ -434,7 +434,7 @@ export const AVIATION_CONTRACTS: AviationContract[] = [
     name: 'Skyport Priority Slots',
     partner: 'Coastal Port 07 Authority',
     description: 'Dedicated neon-deck gate clearance increases direct flight mission payouts.',
-    signCost: 1650,
+    signCost: 1250,
     requirementText: 'Handling Score ≥ 62',
     effectSummary: '+25% Mission Coin Payout',
     bonusType: 'flight_mult',
@@ -446,7 +446,7 @@ export const AVIATION_CONTRACTS: AviationContract[] = [
     name: 'Cyber-Mail Express Deal',
     partner: 'Kuroshio Logistics',
     description: 'High-priority encrypted data & parcel pouches carried in your underbelly bay.',
-    signCost: 2600,
+    signCost: 2200,
     requirementText: 'Efficiency Score ≥ 64',
     effectSummary: '+30% Speed & Fleet Route Revenue',
     bonusType: 'speed_mult',
@@ -458,34 +458,31 @@ export const AVIATION_CONTRACTS: AviationContract[] = [
     name: 'Aether VIP Comfort Charter',
     partner: 'Neo-Executive Guild',
     description: 'Zero-porpoise stability guarantee for corporate executives. Rewards crisp 2nd-order damping!',
-    signCost: 4200,
-    requirementText: 'Handling Score ≥ 76 & 2+ Fleet Units',
+    signCost: 3800,
+    requirementText: 'Handling Score ≥ 76 & 1+ Fleet Unit',
     effectSummary: '+45% Comfort & Smooth Landing Payout',
     bonusType: 'comfort_mult',
     bonusValue: 0.45,
     minHandlingScore: 76,
-    minFleetSize: 2,
+    minFleetSize: 1,
   },
   {
     id: 'alliance-hub',
     name: 'Pacific Sky-Hub Alliance',
     partner: 'Trans-Cyber Aero Union',
     description: 'Code-share network that floods your entire fleet routes with premium ticket demand.',
-    signCost: 8500,
-    requirementText: '3+ Fleet Units & Efficiency ≥ 72',
+    signCost: 7500,
+    requirementText: '2+ Fleet Units & Efficiency ≥ 72',
     effectSummary: '+55% Passive Airline Fleet Yield',
     bonusType: 'fleet_mult',
     bonusValue: 0.55,
-    minFleetSize: 3,
+    minFleetSize: 2,
     minEfficiencyScore: 72,
   },
 ];
 
 /**
  * Returns the currently tunable [min, max] sub-range for a parameter based on its unlock tier.
- * Tier 1 gives a constrained engineering tolerance window around the default value so the player
- * starts with a limited tweak allowance (matching the progressive unlock loop) and can upgrade
- * to Tier 2 and Tier 3 for full optimization freedom.
  */
 export function getTunableRange(
   classId: AircraftClassId,
@@ -501,37 +498,32 @@ export function getTunableRange(
     return { min: full.min, max: full.max, fullMin: full.min, fullMax: full.max, step: full.step };
   }
 
-  // Special starter-friendly Tier 1 windows for CG and Tail Area so player can immediately fix Level 1 instability!
   if (tier === 1) {
     if (key === 'cgPos') {
-      // Stock is 0.375; allow shifting forward down to 0.255 (enough to stabilize nicely!)
-      const min = Math.max(full.min, def - 0.12);
+      const min = Math.max(full.min, def - 0.105);
       const max = Math.min(full.max, def + 0.03);
       return { min, max, fullMin: full.min, fullMax: full.max, step: full.step };
     }
     if (key === 'tailArea') {
-      // Stock is 2.15; allow expanding up to ~4.6 m^2 (clear visual + damping boost!)
       const span = full.max - full.min;
       const min = Math.max(full.min, def - span * 0.08);
-      const max = Math.min(full.max, def + span * 0.45);
+      const max = Math.min(full.max, def + span * 0.48);
       return { min, max, fullMin: full.min, fullMax: full.max, step: full.step };
     }
     const span = full.max - full.min;
-    const min = Math.max(full.min, def - span * 0.22);
-    const max = Math.min(full.max, def + span * 0.22);
+    const min = Math.max(full.min, def - span * 0.24);
+    const max = Math.min(full.max, def + span * 0.24);
     return { min, max, fullMin: full.min, fullMax: full.max, step: full.step };
   }
 
-  // Tier 2: 65% of full range around default
   const span = full.max - full.min;
-  const min = Math.max(full.min, def - span * 0.42);
-  const max = Math.min(full.max, def + span * 0.42);
+  const min = Math.max(full.min, def - span * 0.44);
+  const max = Math.min(full.max, def + span * 0.44);
   return { min, max, fullMin: full.min, fullMax: full.max, step: full.step };
 }
 
 export function createInitialSaveState(): GameSaveState {
   const paramUnlocks: Record<ParamKey, ParamUnlockState> = {
-    // Only CG Position & Tail Area unlocked initially (at Tier 1 limited range) after Level 1!
     cgPos: { unlocked: true, tier: 1 },
     tailArea: { unlocked: true, tier: 1 },
     tailArm: { unlocked: false, tier: 1 },
@@ -546,6 +538,7 @@ export function createInitialSaveState(): GameSaveState {
     version: GAME_VERSION,
     airlineName: 'COAST-AIR NEO',
     coins: 250,
+    airlineVaultCoins: 0,
     totalCoinsEarned: 250,
     completedMissions: [],
     level1Completed: false,
@@ -569,7 +562,7 @@ export function createInitialSaveState(): GameSaveState {
       dampingMultiplier: 1.0,
       wnMultiplier: 1.0,
       windGustScale: 1.0,
-      showPhysicsVectors: true,
+      showPhysicsVectors: false,
     },
   };
 }

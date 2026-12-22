@@ -447,6 +447,7 @@ export interface BlueprintAircraftOpts {
   viewMode: 'blueprint34' | 'top' | 'side';
   highlightParam: keyof DesignParams | null;
   time: number;
+  pitchPulseRad?: number;
 }
 
 /**
@@ -454,7 +455,18 @@ export interface BlueprintAircraftOpts {
  * dimension callouts (Wingspan, Wing Area, Wing Sweep, Tail Area, Tail Arm, CG Crosshair vs Neutral Point).
  */
 export function drawHangarBlueprintAircraft(opts: BlueprintAircraftOpts): void {
-  const { ctx, width, height, classId, params, metrics, viewMode, highlightParam, time } = opts;
+  const {
+    ctx,
+    width,
+    height,
+    classId,
+    params,
+    metrics,
+    viewMode,
+    highlightParam,
+    time,
+    pitchPulseRad = 0,
+  } = opts;
   const spec = AIRCRAFT_CLASSES[classId];
 
   const nSpan = normParam(classId, 'wingspan', params.wingspan);
@@ -532,20 +544,20 @@ export function drawHangarBlueprintAircraft(opts: BlueprintAircraftOpts): void {
   const hoverY = Math.sin(time * 2.1) * 3.5;
 
   if (viewMode === 'side') {
-    // Crisp side-profile engineering view with callouts
+    // Crisp side-profile engineering view with live 2nd-order pitch pulse!
     const scale = Math.min(width / 290, height / 195);
     drawFlightAircraft({
       ctx,
       x: cx + 10,
       y: cy + hoverY,
       scale,
-      pitchRad: 0,
+      pitchRad: pitchPulseRad,
       classId,
       params,
       metrics,
-      throttleNorm: 0.22,
-      pitchCmd: 0,
-      propAngle: time * 14,
+      throttleNorm: 0.28,
+      pitchCmd: clamp(pitchPulseRad * 2.5, -1, 1),
+      propAngle: time * 16,
       gearCompression: 0.2,
       showGear: true,
       showVectors: false,
@@ -572,7 +584,7 @@ export function drawHangarBlueprintAircraft(opts: BlueprintAircraftOpts): void {
 
   // TOP OR 3/4 ISOMETRIC BLUEPRINT VIEW (Shows wingspan, wing area, wing sweep, tail area, tail arm & CG!)
   const isoTilt = viewMode === 'blueprint34' ? 0.62 : 1.0;
-  const isoAngle = viewMode === 'blueprint34' ? -0.34 : 0;
+  const isoAngle = (viewMode === 'blueprint34' ? -0.34 : 0) - pitchPulseRad * 0.65;
   const scale = Math.min(width, height) / 365;
 
   ctx.save();

@@ -155,6 +155,11 @@ export interface FlightResult {
   touchdownSinkMs: number;
   touchdownSpeedKt: number;
   touchdownPitchDeg: number;
+  landingZone: 'PERFECT' | 'GOOD' | 'SAFE' | 'NONE';
+  ringsCollected: number;
+  ringsTotal: number;
+  maxCombo: number;
+  ringCoins: number;
   avgComfort: number;
   fuelRemainingPct: number;
   flightTimeSec: number;
@@ -220,6 +225,7 @@ export interface GameSaveState {
   version: string;
   airlineName: string;
   coins: number;
+  airlineVaultCoins: number;
   totalCoinsEarned: number;
   completedMissions: number[];
   level1Completed: boolean;

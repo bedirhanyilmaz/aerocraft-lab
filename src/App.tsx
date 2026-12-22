@@ -34,6 +34,8 @@ import { FleetScreen } from './components/FleetScreen';
 import { ContractsScreen } from './components/ContractsScreen';
 import { AdminPanel } from './components/AdminPanel';
 
+import { soundEngine } from './audio/soundEngine';
+
 export const App: React.FC = () => {
   const [save, setSave] = useState<GameSaveState>(() => loadGameSave());
   const [activeTab, setActiveTab] = useState<GameTab>('flight');
@@ -45,7 +47,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 3400);
+    const t = setTimeout(() => setToast(null), 3200);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -54,20 +56,19 @@ export const App: React.FC = () => {
     saveGameState(save);
   }, [save]);
 
-  // Passive real-time Airline Fleet Coin income ticker (every 10 seconds when fleet > 0)
+  // Passive real-time Airline Fleet Coin Vault accumulator (fills every 8s when fleet > 0)
   useEffect(() => {
     if (save.fleet.length === 0) return;
     const id = setInterval(() => {
       setSave((prev) => {
         const perMission = computeFleetMissionIncome(prev);
-        const tickCoins = Math.max(15, Math.round(perMission * 0.14));
+        const tickCoins = Math.max(25, Math.round(perMission * 0.18));
         return {
           ...prev,
-          coins: prev.coins + tickCoins,
-          totalCoinsEarned: prev.totalCoinsEarned + tickCoins,
+          airlineVaultCoins: prev.airlineVaultCoins + tickCoins,
         };
       });
-    }, 10000);
+    }, 8000);
     return () => clearInterval(id);
   }, [save.fleet.length]);
 
@@ -90,7 +91,7 @@ export const App: React.FC = () => {
             : prev.bestLandingSinkMs;
 
         if (newlyUnlockedHangar) {
-          showToast('DESIGN LAB UNLOCKED! Tune CG Position & Tail Area to tame pitch oscillation.');
+          showToast('DESIGN LAB UNLOCKED! Move CG forward & grow Tail Area to tame pitch bounce!');
         }
 
         return {
@@ -126,7 +127,7 @@ export const App: React.FC = () => {
       const meta = PARAM_META[key];
       setSave((prev) => {
         if (prev.paramUnlocks[key].unlocked || prev.coins < meta.unlockCost) return prev;
-        showToast(`Unlocked ${meta.label} parameter!`);
+        showToast(`Unlocked ${meta.label}!`);
         return {
           ...prev,
           coins: prev.coins - meta.unlockCost,
@@ -149,7 +150,7 @@ export const App: React.FC = () => {
         const cost = meta.rangeUpgradeCosts[cur.tier - 1];
         if (prev.coins < cost) return prev;
         const nextTier = (cur.tier + 1) as 2 | 3;
-        showToast(`${meta.label} tuning range expanded to Tier ${nextTier}/3!`);
+        showToast(`${meta.label} expanded to Tier ${nextTier}/3!`);
         return {
           ...prev,
           coins: prev.coins - cost,
@@ -198,8 +199,9 @@ export const App: React.FC = () => {
     (classId: AircraftClassId, routeId: string) => {
       setSave((prev) => {
         const spec = AIRCRAFT_CLASSES[classId];
-        const cost = spec.purchaseCost === 0 ? 1400 : Math.round(spec.purchaseCost * 0.72);
+        const cost = spec.purchaseCost === 0 ? 900 : Math.round(spec.purchaseCost * 0.68);
         if (!prev.ownedClasses.includes(classId) || prev.coins < cost) return prev;
+        soundEngine.playUpgrade();
         const params = { ...prev.designsByClass[classId] };
         const metrics = computeAeroMetrics(classId, params, prev.adminOverrides);
         const route = AIRLINE_ROUTES.find((r) => r.id === routeId) ?? AIRLINE_ROUTES[0];
@@ -231,6 +233,20 @@ export const App: React.FC = () => {
     [showToast]
   );
 
+  const handleCollectVault = useCallback(() => {
+    setSave((prev) => {
+      if (prev.airlineVaultCoins <= 0) return prev;
+      const amt = prev.airlineVaultCoins;
+      showToast(`Collected +$${amt.toLocaleString()} from Airline Coin Vault!`);
+      return {
+        ...prev,
+        coins: prev.coins + amt,
+        totalCoinsEarned: prev.totalCoinsEarned + amt,
+        airlineVaultCoins: 0,
+      };
+    });
+  }, [showToast]);
+
   const handleAssignRoute = useCallback((unitId: string, routeId: string) => {
     setSave((prev) => {
       const route = AIRLINE_ROUTES.find((r) => r.id === routeId) ?? AIRLINE_ROUTES[0];
@@ -258,6 +274,7 @@ export const App: React.FC = () => {
       const syncCost = 220;
       setSave((prev) => {
         if (prev.coins < syncCost) return prev;
+        soundEngine.playUpgrade();
         showToast('Fleet aircraft retrofitted with latest Design Lab blueprint!');
         return {
           ...prev,
@@ -295,6 +312,7 @@ export const App: React.FC = () => {
         if (!target || target.upgradeLevel >= 5) return prev;
         const cost = 650 * target.upgradeLevel;
         if (prev.coins < cost) return prev;
+        soundEngine.playUpgrade();
         showToast(`${target.callsign} upgraded to Level ${target.upgradeLevel + 1}!`);
         return {
           ...prev,
@@ -329,6 +347,7 @@ export const App: React.FC = () => {
       if (!c) return;
       setSave((prev) => {
         if (prev.signedContracts.includes(contractId) || prev.coins < c.signCost) return prev;
+        soundEngine.playUpgrade();
         showToast(`Signed ${c.name} — ${c.effectSummary}!`);
         return {
           ...prev,
@@ -354,11 +373,10 @@ export const App: React.FC = () => {
 
   return (
     <div className={`app-shell ${activeTab === 'flight' ? 'mode-flight' : 'mode-lab'}`}>
-      {/* TOP NAVIGATION BAR (Option B Hangar Header — always accessible, sleek & compact in flight) */}
       <header className="top-nav-bar">
         <div className="brand-block">
           <span className="brand-title">AEROCRAFT LAB</span>
-          <span className="brand-sub">// BUILDER v{GAME_VERSION}</span>
+          <span className="brand-sub">// v{GAME_VERSION}</span>
         </div>
 
         <nav className="nav-tabs" aria-label="Main Navigation">
@@ -366,7 +384,10 @@ export const App: React.FC = () => {
             id="tab-design"
             className={`nav-tab ${activeTab === 'design' ? 'active' : ''}`}
             disabled={!canOpenLab}
-            onClick={() => setActiveTab('design')}
+            onClick={() => {
+              soundEngine.playUiClick();
+              setActiveTab('design');
+            }}
             title={canOpenLab ? 'Aircraft Design Lab' : 'Complete Level 1 to unlock Design Lab'}
           >
             {canOpenLab ? <Sliders size={14} /> : <Lock size={13} />}
@@ -374,20 +395,32 @@ export const App: React.FC = () => {
           </button>
           <button
             id="tab-fleet"
-            className={`nav-tab ${activeTab === 'fleet' ? 'active' : ''}`}
+            className={`nav-tab ${activeTab === 'fleet' ? 'active' : ''} ${
+              save.airlineVaultCoins > 0 ? 'has-vault' : ''
+            }`}
             disabled={!canOpenLab}
-            onClick={() => setActiveTab('fleet')}
+            onClick={() => {
+              soundEngine.playUiClick();
+              setActiveTab('fleet');
+            }}
             title={canOpenLab ? 'Airline Fleet Operations' : 'Complete Level 1 to unlock Fleet'}
           >
             {canOpenLab ? <Building2 size={14} /> : <Lock size={13} />}
             <span>FLEET</span>
-            {save.fleet.length > 0 && <em className="tab-count">{save.fleet.length}</em>}
+            {save.airlineVaultCoins > 0 ? (
+              <em className="tab-count vault-badge">+$</em>
+            ) : (
+              save.fleet.length > 0 && <em className="tab-count">{save.fleet.length}</em>
+            )}
           </button>
           <button
             id="tab-contracts"
             className={`nav-tab ${activeTab === 'contracts' ? 'active' : ''}`}
             disabled={!canOpenLab}
-            onClick={() => setActiveTab('contracts')}
+            onClick={() => {
+              soundEngine.playUiClick();
+              setActiveTab('contracts');
+            }}
             title={canOpenLab ? 'Aviation Contracts' : 'Complete Level 1 to unlock Contracts'}
           >
             {canOpenLab ? <FileSignature size={14} /> : <Lock size={13} />}
@@ -399,7 +432,10 @@ export const App: React.FC = () => {
           <button
             id="tab-admin"
             className={`nav-tab ${activeTab === 'admin' ? 'active' : ''}`}
-            onClick={() => setActiveTab('admin')}
+            onClick={() => {
+              soundEngine.playUiClick();
+              setActiveTab('admin');
+            }}
             title="Inspect 2nd-Order Transfer Functions & Control Theory"
           >
             <Cpu size={14} />
@@ -426,15 +462,17 @@ export const App: React.FC = () => {
           <button
             id="btn-test-flight"
             className={`btn-test-flight ${activeTab === 'flight' ? 'in-flight' : ''}`}
-            onClick={() => setActiveTab('flight')}
+            onClick={() => {
+              soundEngine.playUiClick();
+              setActiveTab('flight');
+            }}
           >
-            <span>{activeTab === 'flight' ? 'IN FLIGHT' : 'TEST FLIGHT'}</span>
+            <span>{activeTab === 'flight' ? 'IN FLIGHT' : 'FLY NOW'}</span>
             <ArrowRight size={16} />
           </button>
         </div>
       </header>
 
-      {/* MAIN CONTENT VIEWPORT */}
       <main className="main-stage">
         {activeTab === 'flight' && (
           <FlightScreen
@@ -466,6 +504,7 @@ export const App: React.FC = () => {
             onAssignRoute={handleAssignRoute}
             onSyncUnitBlueprint={handleSyncUnitBlueprint}
             onUpgradeUnit={handleUpgradeUnit}
+            onCollectVault={handleCollectVault}
           />
         )}
 
@@ -478,6 +517,7 @@ export const App: React.FC = () => {
             save={save}
             onUpdateOverrides={handleUpdateOverrides}
             onGrantTestCoins={(amt) => {
+              soundEngine.playCoinCollect();
               setSave((prev) => ({
                 ...prev,
                 coins: prev.coins + amt,
@@ -486,6 +526,7 @@ export const App: React.FC = () => {
               showToast(`Granted +${amt.toLocaleString()} test Coins.`);
             }}
             onUnlockAllAircraft={() => {
+              soundEngine.playUpgrade();
               setSave((prev) => ({
                 ...prev,
                 hangarUnlocked: true,

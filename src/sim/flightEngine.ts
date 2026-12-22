@@ -9,6 +9,7 @@ import {
 } from '../types/game';
 import { AIRCRAFT_CLASSES, AVIATION_CONTRACTS } from './aircraftCatalog';
 import { clamp, computeAeroMetrics } from './flightDynamics';
+import { soundEngine } from '../audio/soundEngine';
 
 const G = 9.81;
 const RHO = 1.225;
@@ -24,35 +25,76 @@ export interface FlightTelemetrySample {
   pitchCmd: number;
 }
 
+export interface SkyRing {
+  id: number;
+  x: number;
+  alt: number;
+  radiusM: number;
+  kind: 'cyan' | 'gold' | 'approach';
+  baseCoins: number;
+  collected: boolean;
+  missed: boolean;
+}
+
+export interface WindBand {
+  xStart: number;
+  xEnd: number;
+  altMin: number;
+  altMax: number;
+  strength: number;
+}
+
+export interface SkyParticle {
+  x: number;     // world x
+  alt: number;   // world alt
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  size: number;
+  color: string;
+}
+
+export interface FloatingPopup {
+  x: number;
+  alt: number;
+  text: string;
+  color: string;
+  life: number;
+  maxLife: number;
+  big?: boolean;
+}
+
 export interface FlightSimState {
   // Position & kinematics
-  x: number;               // horizontal distance from departure start (m)
-  alt: number;             // altitude above runway deck (m)
-  vx: number;              // horizontal velocity (m/s)
-  vy: number;              // vertical velocity (m/s)
-  speed: number;           // airspeed (m/s)
-  gamma: number;           // flight path angle (rad)
-  pitch: number;           // pitch attitude theta (rad)
-  alpha: number;           // angle of attack (rad)
-  alphaDot: number;        // d(alpha)/dt (rad/s)
-  pitchRate: number;       // q (rad/s)
+  x: number;
+  alt: number;
+  vx: number;
+  vy: number;
+  speed: number;
+  gamma: number;
+  pitch: number;
+  alpha: number;
+  alphaDot: number;
+  pitchRate: number;
 
   // 2nd-order propulsion state
-  thrustNorm: number;      // 0..1 actual spooled thrust
+  thrustNorm: number;
   thrustNormDot: number;
 
   // Player controls
-  throttleCmd: number;     // 0..1
-  pitchCmd: number;        // -1 (nose down) .. +1 (nose up)
+  throttleCmd: number;
+  pitchCmd: number;
 
   // Ground & fuel
   onGround: boolean;
-  gearCompression: number; // 0..1 visual suspension
+  gearCompression: number;
   fuelKg: number;
   fuelMaxKg: number;
   stallWarning: boolean;
   overspeedWarning: boolean;
-  gustForce: number;       // live gust perturbation
+  gustForce: number;
+  inWindBand: boolean;
 
   // Forces (for Admin Panel telemetry)
   liftN: number;
@@ -73,14 +115,122 @@ export interface FlightSimState {
   touchdownSinkMs: number;
   touchdownSpeedKt: number;
   touchdownPitchDeg: number;
+  landingZone: 'PERFECT' | 'GOOD' | 'SAFE' | 'NONE';
   hardLandingFlag: boolean;
   comfortAccum: number;
   comfortSamples: number;
   propAngle: number;
 
-  // Rolling buffer for real-time HUD oscilloscope & Admin Panel
+  // Arcade-sim excitement: rings, combo streak, particles, popups & juice!
+  rings: SkyRing[];
+  windBands: WindBand[];
+  particles: SkyParticle[];
+  popups: FloatingPopup[];
+  combo: number;
+  maxCombo: number;
+  ringsCollected: number;
+  ringCoins: number;
+  screenShake: number;
+  boostFlash: number;
+
   history: FlightTelemetrySample[];
   result: FlightResult | null;
+}
+
+function generateMissionRingsAndWind(
+  departureEndX: number,
+  destStartX: number,
+  mission: MissionSpec
+): { rings: SkyRing[]; windBands: WindBand[] } {
+  const rings: SkyRing[] = [];
+  const windBands: WindBand[] = [];
+  const midAlt = (mission.targetAltMin + mission.targetAltMax) * 0.5;
+  const span = destStartX - departureEndX;
+  let id = 1;
+
+  // 1. Climb rings right off the departure runway (immediate excitement within 5 seconds!)
+  rings.push({
+    id: id++,
+    x: departureEndX + span * 0.08,
+    alt: midAlt * 0.42,
+    radiusM: 42,
+    kind: 'cyan',
+    baseCoins: 45,
+    collected: false,
+    missed: false,
+  });
+  rings.push({
+    id: id++,
+    x: departureEndX + span * 0.19,
+    alt: midAlt * 0.78,
+    radiusM: 40,
+    kind: 'cyan',
+    baseCoins: 50,
+    collected: false,
+    missed: false,
+  });
+
+  // 2. Cruise wave rings (alternating cyan + high-value gold rings!)
+  const cruiseCount = Math.max(4, Math.min(7, Math.round(span / 420)));
+  for (let i = 0; i < cruiseCount; i++) {
+    const frac = 0.30 + (i / Math.max(1, cruiseCount - 1)) * 0.36;
+    const isGold = i % 2 === 1;
+    const altOffset = isGold ? (i % 4 === 1 ? 58 : -46) : Math.sin(i * 1.4) * 26;
+    rings.push({
+      id: id++,
+      x: departureEndX + span * frac,
+      alt: clamp(midAlt + altOffset, mission.targetAltMin - 20, mission.targetAltMax + 45),
+      radiusM: isGold ? 36 : 42,
+      kind: isGold ? 'gold' : 'cyan',
+      baseCoins: isGold ? 95 : 55,
+      collected: false,
+      missed: false,
+    });
+  }
+
+  // 3. Approach glide-slope rings leading right into the green PERFECT deck!
+  rings.push({
+    id: id++,
+    x: destStartX - span * 0.22,
+    alt: Math.max(120, midAlt * 0.56),
+    radiusM: 42,
+    kind: 'approach',
+    baseCoins: 60,
+    collected: false,
+    missed: false,
+  });
+  rings.push({
+    id: id++,
+    x: destStartX - span * 0.11,
+    alt: 62,
+    radiusM: 38,
+    kind: 'approach',
+    baseCoins: 75,
+    collected: false,
+    missed: false,
+  });
+
+  // Visible neon wind shear bands in mid-flight & final approach
+  if (mission.windStrength >= 0.25) {
+    windBands.push({
+      xStart: departureEndX + span * 0.38,
+      xEnd: departureEndX + span * 0.56,
+      altMin: midAlt - 80,
+      altMax: midAlt + 90,
+      strength: mission.windStrength,
+    });
+  }
+  if (mission.windStrength >= 0.45) {
+    windBands.push({
+      xStart: destStartX - span * 0.26,
+      xEnd: destStartX - span * 0.08,
+      altMin: 30,
+      altMax: midAlt * 0.85,
+      strength: mission.windStrength * 1.15,
+    });
+  }
+
+  return { rings, windBands };
 }
 
 export function createFlightSimState(
@@ -88,12 +238,17 @@ export function createFlightSimState(
   mission: MissionSpec
 ): FlightSimState {
   const spec = AIRCRAFT_CLASSES[classId];
-  const departureRunwayEndX = 950;
+  const departureRunwayEndX = 720;
   const destRunwayStartX = departureRunwayEndX + mission.distanceM;
   const destRunwayEndX = destRunwayStartX + mission.runwayLengthM;
+  const { rings, windBands } = generateMissionRingsAndWind(
+    departureRunwayEndX,
+    destRunwayStartX,
+    mission
+  );
 
   return {
-    x: 110,
+    x: 100,
     alt: 0,
     vx: 0,
     vy: 0,
@@ -114,6 +269,7 @@ export function createFlightSimState(
     stallWarning: false,
     overspeedWarning: false,
     gustForce: 0,
+    inWindBand: false,
     liftN: 0,
     dragN: 0,
     thrustN: 0,
@@ -130,13 +286,67 @@ export function createFlightSimState(
     touchdownSinkMs: 0,
     touchdownSpeedKt: 0,
     touchdownPitchDeg: 0,
+    landingZone: 'NONE',
     hardLandingFlag: false,
     comfortAccum: 100,
     comfortSamples: 1,
     propAngle: 0,
+    rings,
+    windBands,
+    particles: [],
+    popups: [],
+    combo: 0,
+    maxCombo: 0,
+    ringsCollected: 0,
+    ringCoins: 0,
+    screenShake: 0,
+    boostFlash: 0,
     history: [],
     result: null,
   };
+}
+
+function spawnParticles(
+  sim: FlightSimState,
+  x: number,
+  alt: number,
+  count: number,
+  color: string,
+  spreadSpeed: number
+): void {
+  for (let i = 0; i < count; i++) {
+    const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.5;
+    const spd = spreadSpeed * (0.45 + Math.random() * 0.85);
+    sim.particles.push({
+      x,
+      alt,
+      vx: Math.cos(ang) * spd + sim.vx * 0.35,
+      vy: Math.sin(ang) * spd,
+      life: 0.55 + Math.random() * 0.35,
+      maxLife: 0.9,
+      size: 2.5 + Math.random() * 3.5,
+      color,
+    });
+  }
+}
+
+function spawnPopup(
+  sim: FlightSimState,
+  x: number,
+  alt: number,
+  text: string,
+  color: string,
+  big = false
+): void {
+  sim.popups.push({
+    x,
+    alt,
+    text,
+    color,
+    life: big ? 1.55 : 1.05,
+    maxLife: big ? 1.55 : 1.05,
+    big,
+  });
 }
 
 export function computeContractBonuses(save: GameSaveState): {
@@ -181,19 +391,19 @@ function finalizeFlightResult(
   crashed: boolean,
   reason: string
 ): FlightResult {
+  soundEngine.stopEngine();
   const bonuses = computeContractBonuses(save);
   const avgComfort = clamp(Math.round(sim.comfortAccum / Math.max(1, sim.comfortSamples)), 10, 100);
   const fuelRemainingPct = clamp(Math.round((sim.fuelKg / Math.max(1, sim.fuelMaxKg)) * 100), 0, 100);
   const fleetIncome = computeFleetMissionIncome(save);
 
   const isLevel1Tutorial = mission.id === 1 && !save.hangarUnlocked;
-  const reachedApproach = sim.x > sim.destRunwayStartX - 900 || sim.touchdownRecorded;
+  const reachedHalfway = sim.x > sim.departureRunwayEndX + mission.distanceM * 0.35 || sim.ringsCollected >= 2;
 
   if (crashed) {
-    // In Level 1, if the player flew at least partway into the mission and crashed due to poor factory damping,
-    // still complete the flight test and unlock Design Hangar with telemetry coins!
-    if (isLevel1Tutorial && (sim.x > 1200 || reachedApproach)) {
-      const testCoins = 620;
+    soundEngine.playTouchdown('crash');
+    if (isLevel1Tutorial && reachedHalfway) {
+      const testCoins = 650;
       return {
         missionId: mission.id,
         success: false,
@@ -203,6 +413,11 @@ function finalizeFlightResult(
         touchdownSinkMs: sim.touchdownSinkMs,
         touchdownSpeedKt: sim.touchdownSpeedKt,
         touchdownPitchDeg: sim.touchdownPitchDeg,
+        landingZone: 'NONE',
+        ringsCollected: sim.ringsCollected,
+        ringsTotal: sim.rings.length,
+        maxCombo: sim.maxCombo,
+        ringCoins: sim.ringCoins,
         avgComfort,
         fuelRemainingPct,
         flightTimeSec: sim.time,
@@ -212,9 +427,9 @@ function finalizeFlightResult(
         comfortBonus: 0,
         contractBonus: 0,
         fleetIncome,
-        totalCoins: testCoins + fleetIncome,
+        totalCoins: testCoins + sim.ringCoins + fleetIncome,
         grade: 'TEST',
-        feedback: `${reason} — Factory airframe damping is critically low (ζ=${metrics.shortPeriod.zeta.toFixed(2)}). Design Lab is now UNLOCKED so you can shift CG forward & enlarge the tail!`,
+        feedback: `${reason} Your factory plane bounced hard (ζ=${metrics.shortPeriod.zeta.toFixed(2)}). DESIGN LAB IS NOW UNLOCKED — move CG forward & enlarge the tail to make it fly like butter!`,
       };
     }
 
@@ -227,18 +442,23 @@ function finalizeFlightResult(
       touchdownSinkMs: sim.touchdownSinkMs,
       touchdownSpeedKt: sim.touchdownSpeedKt,
       touchdownPitchDeg: sim.touchdownPitchDeg,
+      landingZone: 'NONE',
+      ringsCollected: sim.ringsCollected,
+      ringsTotal: sim.rings.length,
+      maxCombo: sim.maxCombo,
+      ringCoins: sim.ringCoins,
       avgComfort,
       fuelRemainingPct,
       flightTimeSec: sim.time,
-      baseCoins: 80,
+      baseCoins: 100,
       smoothLandingBonus: 0,
       efficiencyBonus: 0,
       comfortBonus: 0,
       contractBonus: 0,
       fleetIncome: Math.round(fleetIncome * 0.25),
-      totalCoins: 80 + Math.round(fleetIncome * 0.25),
+      totalCoins: 100 + sim.ringCoins + Math.round(fleetIncome * 0.25),
       grade: 'C',
-      feedback: `${reason} Open the Design Lab to improve damping ratio ζ and stall margin, or retry the approach.`,
+      feedback: `${reason} Keep your ring Coins and try again, or tweak CG & Tail in the Design Lab!`,
     };
   }
 
@@ -251,39 +471,40 @@ function finalizeFlightResult(
           ? 2.35
           : 3.6;
 
+  const zoneMult =
+    sim.landingZone === 'PERFECT' ? 2.5 : sim.landingZone === 'GOOD' ? 1.5 : 1.0;
+
   const baseCoins = Math.round(mission.baseReward * classMult);
   const sinkRatio = clamp(1 - sim.touchdownSinkMs / Math.max(1, mission.maxLandingSinkMs), 0, 1);
   const smoothLandingBonus = sim.hardLandingFlag
     ? 0
-    : Math.round(baseCoins * (0.18 + 0.42 * sinkRatio) * bonuses.comfortMult);
+    : Math.round(baseCoins * (0.22 + 0.36 * sinkRatio) * zoneMult * 0.55 * bonuses.comfortMult);
   const efficiencyBonus = Math.round(
-    baseCoins * ((metrics.efficiencyScore / 100) * 0.35 + (fuelRemainingPct / 100) * 0.15) * (1 + bonuses.fuelSave)
+    baseCoins * ((metrics.efficiencyScore / 100) * 0.32 + (fuelRemainingPct / 100) * 0.14) * (1 + bonuses.fuelSave)
   );
   const comfortBonus = Math.round(
-    baseCoins * ((avgComfort / 100) * 0.28) * bonuses.comfortMult
+    baseCoins * ((avgComfort / 100) * 0.24) * bonuses.comfortMult
   );
-  const preContract = baseCoins + smoothLandingBonus + efficiencyBonus + comfortBonus;
+  const preContract = baseCoins + sim.ringCoins + smoothLandingBonus + efficiencyBonus + comfortBonus;
   const contractBonus = Math.round(preContract * (bonuses.flightMult - 1 + (bonuses.speedMult - 1) * 0.5));
   const totalCoins = preContract + contractBonus + fleetIncome;
 
   let grade: FlightResult['grade'] = 'B';
   if (sim.hardLandingFlag) {
     grade = isLevel1Tutorial ? 'TEST' : 'C';
-  } else if (sim.touchdownSinkMs < 1.35 && avgComfort >= 78) {
+  } else if (sim.landingZone === 'PERFECT' && sim.touchdownSinkMs < 2.0) {
     grade = 'S';
-  } else if (sim.touchdownSinkMs < 2.25 && avgComfort >= 62) {
+  } else if (sim.touchdownSinkMs < 2.4 || sim.ringsCollected >= Math.ceil(sim.rings.length * 0.65)) {
     grade = 'A';
   }
 
   const feedback = sim.hardLandingFlag
     ? isLevel1Tutorial
-      ? `Rough touchdown (${sim.touchdownSinkMs.toFixed(1)} m/s sink)! Factory CG & tail area caused heavy pitch oscillation (ζ=${metrics.shortPeriod.zeta.toFixed(2)}). Design Lab is now UNLOCKED — optimize your airframe and nail a butter-smooth landing!`
-      : `Hard landing (${sim.touchdownSinkMs.toFixed(1)} m/s). Tune CG Position & Tail Area for smoother flare control.`
-    : isLevel1Tutorial
-      ? `Impressive maiden touchdown (${sim.touchdownSinkMs.toFixed(1)} m/s) despite unstable factory trim! Design Lab is now UNLOCKED — tune your aircraft to maximize Coin yield!`
-      : grade === 'S'
-        ? `Butter touchdown (${sim.touchdownSinkMs.toFixed(1)} m/s)! Crisp 2nd-order handling (ζ=${metrics.shortPeriod.zeta.toFixed(2)}) earned peak passenger bonuses.`
-        : `Safe arrival at ${mission.destination} (${sim.touchdownSinkMs.toFixed(1)} m/s). Upgrade airframe parameters to boost efficiency and speed.`;
+      ? `Rough bounce (${sim.touchdownSinkMs.toFixed(1)} m/s)! Factory damping is bouncy (ζ=${metrics.shortPeriod.zeta.toFixed(2)}). DESIGN LAB IS UNLOCKED — fix your CG & tail and nail that green PERFECT deck!`
+      : `Hard touchdown (${sim.touchdownSinkMs.toFixed(1)} m/s). Smooth out your flare or boost damping in Design Lab.`
+    : sim.landingZone === 'PERFECT'
+      ? `BUTTER LANDING ON THE PERFECT ×2.5 DECK (${sim.touchdownSinkMs.toFixed(1)} m/s)! ${sim.ringsCollected}/${sim.rings.length} rings grabbed (Max ×${Math.max(1, sim.maxCombo)} combo)!`
+      : `Clean arrival at ${mission.destination} (${sim.touchdownSinkMs.toFixed(1)} m/s) — ${sim.ringsCollected}/${sim.rings.length} rings collected!`;
 
   return {
     missionId: mission.id,
@@ -294,6 +515,11 @@ function finalizeFlightResult(
     touchdownSinkMs: sim.touchdownSinkMs,
     touchdownSpeedKt: sim.touchdownSpeedKt,
     touchdownPitchDeg: sim.touchdownPitchDeg,
+    landingZone: sim.landingZone,
+    ringsCollected: sim.ringsCollected,
+    ringsTotal: sim.rings.length,
+    maxCombo: sim.maxCombo,
+    ringCoins: sim.ringCoins,
     avgComfort,
     fuelRemainingPct,
     flightTimeSec: sim.time,
@@ -310,8 +536,8 @@ function finalizeFlightResult(
 }
 
 /**
- * Advances the flight simulation by dt seconds using fixed substeps integrating
- * the aircraft's exact 2nd-order Short-Period Pitch and Propulsion Transfer Functions.
+ * Advances the flight simulation using fixed substeps integrating the aircraft's
+ * real 2nd-order Short-Period Pitch and Propulsion Transfer Functions, plus sky rings & visual juice.
  */
 export function stepFlightSim(
   sim: FlightSimState,
@@ -324,11 +550,33 @@ export function stepFlightSim(
   externalGustPulse = 0
 ): AeroMetrics {
   const metrics = computeAeroMetrics(classId, params, overrides);
+  const spec = AIRCRAFT_CLASSES[classId];
+
+  // Update visual particles & popups even after completion/crash so explosions finish smoothly
+  const dtTotal = clamp(dtRaw, 0.001, 0.05);
+  sim.screenShake = Math.max(0, sim.screenShake - dtTotal * 26);
+  sim.boostFlash = Math.max(0, sim.boostFlash - dtTotal * 2.5);
+
+  for (let i = sim.particles.length - 1; i >= 0; i--) {
+    const p = sim.particles[i];
+    p.x += p.vx * dtTotal;
+    p.alt += p.vy * dtTotal;
+    p.vy -= 14 * dtTotal;
+    p.life -= dtTotal;
+    if (p.life <= 0) sim.particles.splice(i, 1);
+  }
+  for (let i = sim.popups.length - 1; i >= 0; i--) {
+    const pop = sim.popups[i];
+    pop.alt += 36 * dtTotal;
+    pop.life -= dtTotal;
+    if (pop.life <= 0) sim.popups.splice(i, 1);
+  }
+
   if (sim.phase === 'COMPLETE' || sim.phase === 'CRASHED') {
+    soundEngine.stopEngine();
     return metrics;
   }
 
-  const dtTotal = clamp(dtRaw, 0.001, 0.05);
   const substeps = 4;
   const dt = dtTotal / substeps;
   const bonuses = computeContractBonuses(save);
@@ -343,14 +591,13 @@ export function stepFlightSim(
   for (let step = 0; step < substeps; step++) {
     sim.time += dt;
 
-    // 1. 2nd-Order Propulsion Spool Transfer Function:
-    //    d2T/dt2 + 2*zeta_T*wn_T*(dT/dt) + wn_T^2 * T = wn_T^2 * throttleCmd
+    // 1. 2nd-Order Propulsion Spool Transfer Function
     const effectiveThrottle = sim.fuelKg > 0 ? sim.throttleCmd : 0;
     const thrustAccel =
       propTf.wn * propTf.wn * (effectiveThrottle - sim.thrustNorm) -
       2 * propTf.zeta * propTf.wn * sim.thrustNormDot;
     sim.thrustNormDot += thrustAccel * dt;
-    sim.thrustNorm = clamp(sim.thrustNorm + sim.thrustNormDot * dt, 0, 1.05);
+    sim.thrustNorm = clamp(sim.thrustNorm + sim.thrustNormDot * dt, 0, 1.08);
 
     const thrustN = sim.thrustNorm * metrics.maxThrustN;
     sim.thrustN = thrustN;
@@ -360,32 +607,37 @@ export function stepFlightSim(
       (metrics.fuelBurnKgPerMin / 60) * (0.12 + 0.88 * sim.thrustNorm) * (1 - bonuses.fuelSave);
     sim.fuelKg = Math.max(0, sim.fuelKg - burnRateKgPerSec * dt);
 
-    // Propeller / fan visual spin
-    sim.propAngle += dt * (8 + 38 * sim.thrustNorm);
+    sim.propAngle += dt * (8 + 42 * sim.thrustNorm);
 
-    // Atmospheric gust / turbulence excitation (noticeably excites underdamped airframes!)
-    const gustScale = mission.windStrength * overrides.windGustScale;
+    // Check if inside a visible neon wind band!
+    let bandMult = 1.0;
+    sim.inWindBand = false;
+    for (const wb of sim.windBands) {
+      if (sim.x >= wb.xStart && sim.x <= wb.xEnd && sim.alt >= wb.altMin && sim.alt <= wb.altMax) {
+        bandMult = 2.1;
+        sim.inWindBand = true;
+        break;
+      }
+    }
+
+    // Atmospheric gust excitation
+    const gustScale = mission.windStrength * overrides.windGustScale * bandMult;
     const gustWave =
-      Math.sin(sim.time * 1.45) * 0.45 +
-      Math.sin(sim.time * 3.1 + 1.2) * 0.35 +
-      Math.cos(sim.time * 5.3) * 0.2;
-    const altitudeFactor = sim.onGround ? 0 : clamp(sim.alt / 120, 0.25, 1.0);
-    const gustTorque = (gustWave * 0.095 * gustScale + externalGustPulse * 0.38) * altitudeFactor;
+      Math.sin(sim.time * 1.65) * 0.48 +
+      Math.sin(sim.time * 3.4 + 1.2) * 0.34 +
+      Math.cos(sim.time * 5.6) * 0.18;
+    const altitudeFactor = sim.onGround ? 0 : clamp(sim.alt / 95, 0.25, 1.0);
+    const gustTorque = (gustWave * 0.092 * gustScale + externalGustPulse * 0.36) * altitudeFactor;
     sim.gustForce = gustTorque;
 
-    // Dynamic pressure
     const vEff = Math.max(1, sim.speed);
     const qDyn = 0.5 * RHO * sim.speed * sim.speed;
-
-    // Airspeed effectiveness scaling for elevator & pitch dynamics
-    const speedAuthority = clamp(sim.speed / Math.max(18, metrics.stallSpeedMs * 0.85), 0.08, 1.35);
+    const speedAuthority = clamp(sim.speed / Math.max(16, metrics.stallSpeedMs * 0.82), 0.10, 1.35);
 
     if (sim.onGround) {
-      // GROUND ROLL PHYSICS
       const overDepartureRunway = sim.x <= sim.departureRunwayEndX;
       const overDestRunway = sim.x >= sim.destRunwayStartX && sim.x <= sim.destRunwayEndX;
 
-      // Ground lift & drag
       const clGround = clamp(metrics.cl0 + metrics.clAlpha * sim.alpha, -0.2, metrics.clMax);
       const cdGround = metrics.cd0 + kInduced * clGround * clGround;
       const liftN = qDyn * S * clGround;
@@ -393,25 +645,26 @@ export function stepFlightSim(
       sim.liftN = liftN;
       sim.dragN = dragN;
 
-      // Braking when throttle is low after touchdown on destination runway
-      const isBraking = sim.touchdownRecorded && sim.throttleCmd < 0.15;
-      const rollingMu = isBraking ? 0.24 : 0.022;
+      const isBraking = sim.touchdownRecorded && sim.throttleCmd < 0.18;
+      const rollingMu = isBraking ? 0.34 : 0.018;
       const normalForce = Math.max(0, weightN - liftN);
       const frictionN = normalForce * rollingMu;
 
-      const accelX = (thrustN - dragN - (sim.vx > 0.2 ? frictionN : 0)) / metrics.totalMass;
+      // Snappy takeoff runway thrust boost (1.58x) so liftoff happens in a punchy ~3.5 seconds!
+      const takeoffBoost = !sim.touchdownRecorded ? 1.58 : 1.0;
+      const accelX = (thrustN * takeoffBoost - dragN - (sim.vx > 0.2 ? frictionN : 0)) / metrics.totalMass;
       sim.vx = Math.max(0, sim.vx + accelX * dt);
       sim.vy = 0;
       sim.speed = sim.vx;
       sim.gamma = 0;
       sim.x += sim.vx * dt;
       sim.alt = 0;
-      sim.gearCompression = clamp(normalForce / weightN * 0.65, 0, 1);
+      sim.gearCompression = clamp((normalForce / weightN) * 0.65, 0, 1);
 
-      // Rotation on runway via pitch stick once speed approaches rotation speed
-      const rotSpeed = metrics.stallSpeedMs * 0.82;
-      if (sim.speed >= rotSpeed && sim.pitchCmd > 0.05 && !sim.touchdownRecorded) {
-        const targetRotAlpha = clamp(sim.pitchCmd * 0.22 * sp.gain, 0, 0.24);
+      // Rotation on runway via pitch stick (or gentle auto-nose-light feel above Vr)
+      const rotSpeed = metrics.stallSpeedMs * 0.78;
+      if (sim.speed >= rotSpeed && sim.pitchCmd > 0.04 && !sim.touchdownRecorded) {
+        const targetRotAlpha = clamp(sim.pitchCmd * 0.24 * sp.gain, 0, 0.26);
         const rotAccel =
           sp.wn * sp.wn * (targetRotAlpha - sim.alpha) - 2 * sp.zeta * sp.wn * sim.alphaDot;
         sim.alphaDot += rotAccel * dt;
@@ -423,44 +676,50 @@ export function stepFlightSim(
         sim.pitch = sim.alpha;
       }
 
-      // Liftoff condition!
-      if (!sim.touchdownRecorded && liftN > weightN * 1.015 && sim.speed >= metrics.stallSpeedMs * 0.90) {
+      // Liftoff!
+      if (!sim.touchdownRecorded && liftN > weightN * 0.98 && sim.speed >= metrics.stallSpeedMs * 0.85) {
         sim.onGround = false;
-        sim.vy = Math.max(1.8, (liftN - weightN) / metrics.totalMass * 0.8);
+        sim.vy = Math.max(3.2, ((liftN - weightN) / metrics.totalMass) * 0.85 + 2.0);
         sim.gamma = Math.atan2(sim.vy, Math.max(5, sim.vx));
         sim.pitch = sim.gamma + sim.alpha;
         sim.phase = 'CLIMB';
+        spawnParticles(sim, sim.x, 2, 10, '#26e8ff', 28);
+        spawnPopup(sim, sim.x + 25, 22, 'AIRBORNE!', '#9dff47', true);
       }
 
       // Runway overrun check on takeoff
       if (!sim.touchdownRecorded && !overDepartureRunway && sim.x > sim.departureRunwayEndX + 25) {
         sim.phase = 'CRASHED';
+        sim.screenShake = 14;
+        spawnParticles(sim, sim.x, 4, 24, '#ff4d79', 65);
         sim.result = finalizeFlightResult(
           sim,
           mission,
           metrics,
           save,
           true,
-          'Runway overrun on takeoff — push Throttle higher and pull Pitch up to rotate!'
+          'Ran off the departure runway — pull PITCH UP once speed climbs!'
         );
         return metrics;
       }
 
-      // Successful rollout stop on destination runway!
+      // Successful rollout completion on destination runway!
       if (sim.touchdownRecorded) {
         if (!overDestRunway && sim.x > sim.destRunwayEndX + 20) {
           sim.phase = 'CRASHED';
+          sim.screenShake = 14;
+          spawnParticles(sim, sim.x, 4, 24, '#ff4d79', 65);
           sim.result = finalizeFlightResult(
             sim,
             mission,
             metrics,
             save,
             true,
-            'Overran the destination skyport deck — reduce Throttle earlier on approach!'
+            'Overran the skyport deck — cut Throttle earlier on approach!'
           );
           return metrics;
         }
-        if (sim.speed < 7.5 || (sim.x > sim.destRunwayStartX + mission.runwayLengthM * 0.58 && sim.speed < 20)) {
+        if (sim.speed < 12 || (sim.x > sim.destRunwayStartX + mission.runwayLengthM * 0.55 && sim.speed < 26)) {
           sim.phase = 'COMPLETE';
           sim.result = finalizeFlightResult(sim, mission, metrics, save, false, 'Landed');
           return metrics;
@@ -468,57 +727,52 @@ export function stepFlightSim(
       }
     } else {
       // AIRBORNE 2ND-ORDER TRANSFER FUNCTION FLIGHT DYNAMICS
-      // Equilibrium trim AoA for level flight at current speed
       const clLevel = clamp(weightN / Math.max(100, qDyn * S), 0.08, metrics.clMax * 0.9);
       const alphaTrim = clamp((clLevel - metrics.cl0) / Math.max(1.5, metrics.clAlpha), -0.08, 0.22);
 
-      // 2nd-order Short-Period Transfer Function ODE:
-      //   d2(alpha)/dt2 + 2*zeta_sp*wn_sp*(dalpha/dt) + wn_sp^2*(alpha - alpha_trim) = K_sp*wn_sp^2*(pitchCmd*0.24) + gust
-      // Notice: if zeta_sp is low (Level 1 stock plane: ~0.21), pitch oscillates strongly and is hard to flare!
-      // If unstable (negative static margin), natural pitch divergence kicks in!
-      const wnEff = sp.wn * clamp(0.65 + 0.45 * speedAuthority, 0.5, 1.45);
+      const wnEff = sp.wn * clamp(0.68 + 0.44 * speedAuthority, 0.55, 1.45);
       const zetaEff = sp.stable ? sp.zeta : -0.14;
-      const cmdAoA = sim.pitchCmd * 0.23 * sp.gain * speedAuthority;
+      const cmdAoA = sim.pitchCmd * 0.24 * sp.gain * speedAuthority;
 
-      // Subtle pilot-induced sensitivity amplification when very underdamped
       const alphaErr = sim.alpha - alphaTrim;
       const alphaAccel =
         wnEff * wnEff * (cmdAoA - alphaErr) -
         2 * zetaEff * wnEff * sim.alphaDot +
         gustTorque * wnEff * wnEff;
 
-      sim.alphaDot = clamp(sim.alphaDot + alphaAccel * dt, -2.4, 2.4);
+      sim.alphaDot = clamp(sim.alphaDot + alphaAccel * dt, -2.5, 2.5);
       sim.alpha = clamp(sim.alpha + sim.alphaDot * dt, -0.34, 0.42);
 
-      // Aerodynamic lift with realistic stall drop-off above critical AoA (~15-18 deg)
       const alphaStall = (metrics.clMax - metrics.cl0) / Math.max(1.5, metrics.clAlpha);
       let cl: number;
       if (sim.alpha <= alphaStall) {
         cl = metrics.cl0 + metrics.clAlpha * sim.alpha;
-        sim.stallWarning = sim.alpha > alphaStall * 0.86 || sim.speed < metrics.stallSpeedMs * 1.06;
+        sim.stallWarning = sim.alpha > alphaStall * 0.88 || sim.speed < metrics.stallSpeedMs * 1.03;
       } else {
-        // Post-stall lift drop & nose-drop buffet
         const excess = sim.alpha - alphaStall;
-        cl = Math.max(0.35, metrics.clMax - 2.6 * excess);
+        cl = Math.max(0.35, metrics.clMax - 2.4 * excess);
         sim.stallWarning = true;
-        sim.alphaDot -= 1.8 * excess * dt;
+        sim.alphaDot -= 1.6 * excess * dt;
       }
 
-      const cd = metrics.cd0 + kInduced * cl * cl + (sim.stallWarning && sim.alpha > alphaStall ? 0.14 : 0);
+      if (sim.stallWarning) {
+        soundEngine.playStallBeep();
+      }
+
+      const cd = metrics.cd0 + kInduced * cl * cl + (sim.stallWarning && sim.alpha > alphaStall ? 0.12 : 0);
       const liftN = qDyn * S * cl;
       const dragN = qDyn * S * cd;
       sim.liftN = liftN;
       sim.dragN = dragN;
       sim.loadFactorG = clamp(liftN / weightN, -1.5, 4.5);
 
-      // Longitudinal equations of motion (naturally exhibits 2nd-order Phugoid mode!)
       const vDot = (thrustN * Math.cos(sim.alpha) - dragN - weightN * Math.sin(sim.gamma)) / metrics.totalMass;
       const gammaDot =
         (liftN + thrustN * Math.sin(sim.alpha) - weightN * Math.cos(sim.gamma)) /
         Math.max(500, metrics.totalMass * vEff);
 
       sim.speed = clamp(sim.speed + vDot * dt, 10, metrics.cruiseSpeedMs * 1.65);
-      sim.overspeedWarning = sim.speed > metrics.cruiseSpeedMs * 1.38;
+      sim.overspeedWarning = sim.speed > metrics.cruiseSpeedMs * 1.42;
 
       const prevPitch = sim.pitch;
       sim.gamma = clamp(sim.gamma + gammaDot * dt, -0.58, 0.58);
@@ -531,19 +785,55 @@ export function stepFlightSim(
       sim.alt += sim.vy * dt;
       sim.gearCompression = Math.max(0, sim.gearCompression - 3 * dt);
 
-      // Track passenger comfort (penalize violent pitch oscillation & high G excursions!)
-      const pitchJitter = Math.abs(sim.pitchRate) * 26 + Math.abs(sim.loadFactorG - 1) * 32;
+      // Check Sky Coin Ring collisions!
+      for (const ring of sim.rings) {
+        if (ring.collected || ring.missed) continue;
+        const dx = sim.x - ring.x;
+        const dy = sim.alt - ring.alt;
+        if (Math.abs(dx) < 38 && Math.abs(dy) <= ring.radiusM + 16) {
+          ring.collected = true;
+          sim.ringsCollected += 1;
+          sim.combo = Math.min(5, sim.combo + 1);
+          sim.maxCombo = Math.max(sim.maxCombo, sim.combo);
+          const earned = Math.round(ring.baseCoins * (1 + (sim.combo - 1) * 0.35));
+          sim.ringCoins += earned;
+          sim.boostFlash = 1.0;
+          sim.screenShake = Math.max(sim.screenShake, 3.5);
+          // Slight exhilarating speed burst when hitting a ring!
+          sim.speed = Math.min(metrics.cruiseSpeedMs * 1.45, sim.speed + 4.5);
+
+          const col = ring.kind === 'gold' ? '#ffc845' : ring.kind === 'approach' ? '#9dff47' : '#26e8ff';
+          spawnParticles(sim, ring.x, ring.alt, ring.kind === 'gold' ? 22 : 16, col, 55);
+          spawnPopup(
+            sim,
+            ring.x,
+            ring.alt + 18,
+            sim.combo > 1 ? `+${earned} (×${sim.combo})` : `+${earned}`,
+            col,
+            ring.kind === 'gold' || sim.combo >= 3
+          );
+          soundEngine.playRingCollect(sim.combo, ring.kind === 'gold');
+        } else if (dx > 52) {
+          ring.missed = true;
+          if (sim.combo > 0) {
+            sim.combo = 0;
+          }
+        }
+      }
+
+      // Comfort tracking
+      const pitchJitter = Math.abs(sim.pitchRate) * 24 + Math.abs(sim.loadFactorG - 1) * 28;
       const instComfort = clamp(100 - pitchJitter, 10, 100);
       sim.comfortAccum += instComfort * dt;
       sim.comfortSamples += dt;
 
-      // Update mission phase
+      // Mission phase update
       const distToDest = sim.destRunwayStartX - sim.x;
       if (sim.alt >= mission.targetAltMin && sim.alt <= mission.targetAltMax) {
         sim.reachedCruiseCorridor = true;
         sim.cruiseTimeInCorridor += dt;
       }
-      if (distToDest <= 1550) {
+      if (distToDest <= 850) {
         sim.phase = 'APPROACH';
       } else if (sim.reachedCruiseCorridor) {
         sim.phase = 'CRUISE';
@@ -565,8 +855,9 @@ export function stepFlightSim(
         sim.touchdownPitchDeg = pitchDeg;
 
         if (!overDestRunway && !overDepartureRunway) {
-          // Missed the runway deck -> ocean splash / terrain crash
           sim.phase = 'CRASHED';
+          sim.screenShake = 16;
+          spawnParticles(sim, sim.x, 4, 28, '#ff4d79', 70);
           sim.result = finalizeFlightResult(
             sim,
             mission,
@@ -574,23 +865,24 @@ export function stepFlightSim(
             save,
             true,
             sim.x < sim.destRunwayStartX
-              ? 'Touched down short of the destination runway deck!'
-              : 'Overshot past the destination runway deck!'
+              ? 'Splashed down short of the destination runway!'
+              : 'Overshot past the destination deck!'
           );
           return metrics;
         }
 
-        if (overDepartureRunway && sim.time > 4 && !sim.reachedCruiseCorridor) {
-          // Bounced back onto departure strip cleanly if gentle, else crash
-          if (sinkRate > 6.5 || pitchDeg < -10) {
+        if (overDepartureRunway && sim.time > 3 && !sim.reachedCruiseCorridor) {
+          if (sinkRate > 7.0 || pitchDeg < -11) {
             sim.phase = 'CRASHED';
+            sim.screenShake = 14;
+            spawnParticles(sim, sim.x, 4, 22, '#ff4d79', 60);
             sim.result = finalizeFlightResult(
               sim,
               mission,
               metrics,
               save,
               true,
-              'Hard impact on departure runway! Keep steady positive pitch during climb-out.'
+              'Hard bounce on departure runway!'
             );
             return metrics;
           }
@@ -600,22 +892,34 @@ export function stepFlightSim(
           continue;
         }
 
-        // Destination runway touchdown evaluation!
-        const extremeCrashSink = mission.maxLandingSinkMs * 2.15;
-        if (sinkRate > extremeCrashSink || pitchDeg < -11) {
+        const extremeCrashSink = mission.maxLandingSinkMs * 2.25;
+        if (sinkRate > extremeCrashSink || pitchDeg < -12) {
           sim.phase = 'CRASHED';
+          sim.screenShake = 16;
+          spawnParticles(sim, sim.x, 4, 28, '#ff4d79', 72);
           sim.result = finalizeFlightResult(
             sim,
             mission,
             metrics,
             save,
             true,
-            `Severe landing impact (${sinkRate.toFixed(1)} m/s sink, pitch ${pitchDeg.toFixed(1)}°)!`
+            `Hard impact (${sinkRate.toFixed(1)} m/s sink)!`
           );
           return metrics;
         }
 
-        // Landed on destination runway!
+        // Landed on Destination Runway! Determine Precision Zone!
+        const distIntoRunway = sim.x - sim.destRunwayStartX;
+        const perfectEnd = mission.runwayLengthM * 0.34;
+        const goodEnd = mission.runwayLengthM * 0.68;
+
+        sim.landingZone =
+          distIntoRunway <= perfectEnd
+            ? 'PERFECT'
+            : distIntoRunway <= goodEnd
+              ? 'GOOD'
+              : 'SAFE';
+
         sim.onGround = true;
         sim.touchdownRecorded = true;
         sim.hardLandingFlag = sinkRate > mission.maxLandingSinkMs;
@@ -623,15 +927,44 @@ export function stepFlightSim(
         sim.gamma = 0;
         sim.gearCompression = clamp(sinkRate / 6, 0.3, 1.0);
         sim.phase = 'ROLLOUT';
-        // Auto-assist throttle cut on touchdown for crisp arcade-sim satisfaction
-        if (sim.throttleCmd > 0.25) {
-          sim.throttleCmd = 0.05;
+        if (sim.throttleCmd > 0.2) sim.throttleCmd = 0;
+
+        if (sim.hardLandingFlag) {
+          sim.screenShake = 11;
+          spawnParticles(sim, sim.x, 3, 20, '#ff4d79', 48);
+          spawnPopup(sim, sim.x, 28, `HARD BOUNCE (${sinkRate.toFixed(1)} m/s)`, '#ff4d79', true);
+          soundEngine.playTouchdown('hard');
+        } else if (sim.landingZone === 'PERFECT') {
+          sim.screenShake = 4;
+          spawnParticles(sim, sim.x, 3, 28, '#9dff47', 58);
+          spawnPopup(sim, sim.x, 30, 'PERFECT DECK ×2.5!', '#9dff47', true);
+          soundEngine.playTouchdown('perfect');
+        } else {
+          sim.screenShake = 3;
+          spawnParticles(sim, sim.x, 3, 16, '#26e8ff', 42);
+          spawnPopup(
+            sim,
+            sim.x,
+            26,
+            sim.landingZone === 'GOOD' ? 'GOOD LANDING ×1.5!' : 'SAFE TOUCHDOWN!',
+            '#26e8ff',
+            true
+          );
+          soundEngine.playTouchdown('good');
         }
       }
     }
   }
 
-  // Record telemetry sample ~15 Hz for live oscilloscope & Admin Panel
+  // Update procedural Web Audio engine sound smoothly
+  soundEngine.updateEngine(
+    sim.thrustNorm,
+    sim.speed,
+    spec.propulsion === 'turbofan',
+    sim.thrustNorm > 0.02 || sim.speed > 2
+  );
+
+  // Record telemetry sample ~15 Hz
   const lastSample = sim.history[sim.history.length - 1];
   if (!lastSample || sim.time - lastSample.t >= 0.065) {
     sim.history.push({

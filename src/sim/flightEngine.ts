@@ -5,7 +5,9 @@ import {
   DesignParams,
   FlightResult,
   GameSaveState,
+  MissionRingDef,
   MissionSpec,
+  MissionWindDef,
 } from '../types/game';
 import { AIRCRAFT_CLASSES, AVIATION_CONTRACTS } from './aircraftCatalog';
 import { clamp, computeAeroMetrics } from './flightDynamics';
@@ -13,6 +15,9 @@ import { soundEngine } from '../audio/soundEngine';
 
 const G = 9.81;
 const RHO = 1.225;
+export const DEPARTURE_RUNWAY_END_X = 740;
+// Arcade-sim flight tempo boost so flight speed feels thrilling & fast while preserving exact 2nd-order dynamics!
+const FLIGHT_TEMPO_MULT = 1.62;
 
 export type FlightPhase = 'TAKEOFF' | 'CLIMB' | 'CRUISE' | 'APPROACH' | 'ROLLOUT' | 'COMPLETE' | 'CRASHED';
 
@@ -85,7 +90,7 @@ export interface FlightSimState {
   // Player controls
   throttleCmd: number;
   pitchCmd: number;
-  brakeActive: boolean; // Airbrake in air, Wheel Brakes + Reverse Thrust on runway!
+  brakeActive: boolean;
 
   // Ground & fuel
   onGround: boolean;
@@ -122,11 +127,9 @@ export interface FlightSimState {
   comfortSamples: number;
   propAngle: number;
 
-  // Go-around support when player overshoots runway while airborne!
   goAroundCount: number;
   goAroundAvailable: boolean;
 
-  // Arcade-sim excitement: rings, combo streak, particles, popups & juice!
   rings: SkyRing[];
   windBands: WindBand[];
   particles: SkyParticle[];
@@ -142,111 +145,99 @@ export interface FlightSimState {
   result: FlightResult | null;
 }
 
-function generateMissionRingsAndWind(
-  departureEndX: number,
-  destStartX: number,
-  mission: MissionSpec
-): { rings: SkyRing[]; windBands: WindBand[] } {
-  const rings: SkyRing[] = [];
-  const windBands: WindBand[] = [];
+/**
+ * Generates default course rings & wind bands relative to departureRunwayEndX.
+ * Used both by flightEngine (when a mission has no custom rings) and by the Level Editor!
+ */
+export function buildDefaultMissionCourse(mission: MissionSpec): {
+  rings: MissionRingDef[];
+  windBands: MissionWindDef[];
+} {
+  const rings: MissionRingDef[] = [];
+  const windBands: MissionWindDef[] = [];
   const midAlt = (mission.targetAltMin + mission.targetAltMax) * 0.5;
-  const span = destStartX - departureEndX;
+  const span = mission.distanceM;
   let id = 1;
 
-  // Reserve a generous ~1100-1350m calm descent / approach corridor between the last cruise ring and runway threshold!
-  const approachLen = Math.min(span * 0.44, Math.max(1050, span * 0.38));
-  const cruiseEndX = destStartX - approachLen;
-  const cruiseSpan = Math.max(450, cruiseEndX - departureEndX);
+  const approachLen = Math.min(span * 0.44, Math.max(1100, span * 0.38));
+  const cruiseSpan = Math.max(450, span - approachLen);
 
-  // 1. Climb rings right off the departure runway
+  // Climb rings
   rings.push({
     id: id++,
-    x: departureEndX + cruiseSpan * 0.12,
-    alt: midAlt * 0.45,
+    xOffsetM: Math.round(cruiseSpan * 0.14),
+    alt: Math.round(midAlt * 0.46),
     radiusM: 42,
     kind: 'cyan',
     baseCoins: 45,
-    collected: false,
-    missed: false,
   });
   rings.push({
     id: id++,
-    x: departureEndX + cruiseSpan * 0.28,
-    alt: midAlt * 0.84,
+    xOffsetM: Math.round(cruiseSpan * 0.30),
+    alt: Math.round(midAlt * 0.84),
     radiusM: 40,
     kind: 'cyan',
     baseCoins: 50,
-    collected: false,
-    missed: false,
   });
 
-  // 2. Cruise rings (cyan + gold) finishing well ahead of the approach descent corridor
-  const cruiseCount = Math.max(3, Math.min(6, Math.round(cruiseSpan / 360)));
+  // Cruise wave rings
+  const cruiseCount = Math.max(3, Math.min(6, Math.round(cruiseSpan / 380)));
   for (let i = 0; i < cruiseCount; i++) {
-    const frac = 0.44 + (i / Math.max(1, cruiseCount - 1)) * 0.52;
+    const frac = 0.46 + (i / Math.max(1, cruiseCount - 1)) * 0.50;
     const isGold = i % 2 === 1;
     const altOffset = isGold ? (i % 4 === 1 ? 52 : -38) : Math.sin(i * 1.4) * 20;
     rings.push({
       id: id++,
-      x: departureEndX + cruiseSpan * frac,
-      alt: clamp(midAlt + altOffset, mission.targetAltMin - 15, mission.targetAltMax + 35),
+      xOffsetM: Math.round(cruiseSpan * frac),
+      alt: Math.round(clamp(midAlt + altOffset, mission.targetAltMin - 15, mission.targetAltMax + 35)),
       radiusM: isGold ? 36 : 42,
       kind: isGold ? 'gold' : 'cyan',
       baseCoins: isGold ? 95 : 55,
-      collected: false,
-      missed: false,
     });
   }
 
-  // 3. Long, gentle 3-ring Approach Glide-Slope (~5° smooth descent right onto the green PERFECT deck!)
+  // 3-step Approach Glide-Slope rings
   rings.push({
     id: id++,
-    x: destStartX - approachLen * 0.72,
-    alt: Math.max(135, midAlt * 0.68),
+    xOffsetM: Math.round(span - approachLen * 0.72),
+    alt: Math.round(Math.max(135, midAlt * 0.68)),
     radiusM: 44,
     kind: 'approach',
     baseCoins: 55,
-    collected: false,
-    missed: false,
   });
   rings.push({
     id: id++,
-    x: destStartX - approachLen * 0.42,
-    alt: Math.max(85, midAlt * 0.40),
+    xOffsetM: Math.round(span - approachLen * 0.42),
+    alt: Math.round(Math.max(85, midAlt * 0.40)),
     radiusM: 42,
     kind: 'approach',
     baseCoins: 65,
-    collected: false,
-    missed: false,
   });
   rings.push({
     id: id++,
-    x: destStartX - approachLen * 0.16,
+    xOffsetM: Math.round(span - approachLen * 0.16),
     alt: 46,
     radiusM: 40,
     kind: 'approach',
     baseCoins: 80,
-    collected: false,
-    missed: false,
   });
 
-  // Visible neon wind shear bands in cruise & early approach
   if (mission.windStrength >= 0.25) {
     windBands.push({
-      xStart: departureEndX + cruiseSpan * 0.56,
-      xEnd: departureEndX + cruiseSpan * 0.84,
-      altMin: midAlt - 75,
-      altMax: midAlt + 85,
+      xStartOffsetM: Math.round(cruiseSpan * 0.56),
+      xEndOffsetM: Math.round(cruiseSpan * 0.84),
+      altMin: Math.round(midAlt - 75),
+      altMax: Math.round(midAlt + 85),
       strength: mission.windStrength,
     });
   }
   if (mission.windStrength >= 0.45) {
     windBands.push({
-      xStart: destStartX - approachLen * 0.76,
-      xEnd: destStartX - approachLen * 0.44,
+      xStartOffsetM: Math.round(span - approachLen * 0.76),
+      xEndOffsetM: Math.round(span - approachLen * 0.44),
       altMin: 40,
-      altMax: midAlt * 0.85,
-      strength: mission.windStrength * 1.1,
+      altMax: Math.round(midAlt * 0.85),
+      strength: Number((mission.windStrength * 1.1).toFixed(2)),
     });
   }
 
@@ -258,14 +249,33 @@ export function createFlightSimState(
   mission: MissionSpec
 ): FlightSimState {
   const spec = AIRCRAFT_CLASSES[classId];
-  const departureRunwayEndX = 720;
+  const departureRunwayEndX = DEPARTURE_RUNWAY_END_X;
   const destRunwayStartX = departureRunwayEndX + mission.distanceM;
   const destRunwayEndX = destRunwayStartX + mission.runwayLengthM;
-  const { rings, windBands } = generateMissionRingsAndWind(
-    departureRunwayEndX,
-    destRunwayStartX,
-    mission
-  );
+
+  const fallback = buildDefaultMissionCourse(mission);
+  const ringDefs = mission.customRings && mission.customRings.length > 0 ? mission.customRings : fallback.rings;
+  const windDefs =
+    mission.customWindBands !== undefined ? mission.customWindBands : fallback.windBands;
+
+  const rings: SkyRing[] = ringDefs.map((r) => ({
+    id: r.id,
+    x: departureRunwayEndX + r.xOffsetM,
+    alt: r.alt,
+    radiusM: r.radiusM,
+    kind: r.kind,
+    baseCoins: r.baseCoins,
+    collected: false,
+    missed: false,
+  }));
+
+  const windBands: WindBand[] = windDefs.map((wb) => ({
+    xStart: departureRunwayEndX + wb.xStartOffsetM,
+    xEnd: departureRunwayEndX + wb.xEndOffsetM,
+    altMin: wb.altMin,
+    altMax: wb.altMax,
+    strength: wb.strength,
+  }));
 
   return {
     x: 100,
@@ -732,7 +742,7 @@ export function stepFlightSim(
         spawnParticles(sim, sim.x - 10, 2, 1, sim.brakeActive ? '#ff8aa8' : '#cfe5ff', 10);
       }
 
-      const takeoffBoost = !sim.touchdownRecorded ? 1.58 : 1.0;
+      const takeoffBoost = !sim.touchdownRecorded ? 2.15 : 1.0;
       const accelX =
         (thrustN * takeoffBoost - dragN - (sim.vx > 0.2 ? frictionN + reverseThrustN : 0)) /
         metrics.totalMass;
@@ -740,7 +750,7 @@ export function stepFlightSim(
       sim.vy = 0;
       sim.speed = sim.vx;
       sim.gamma = 0;
-      sim.x += sim.vx * dt;
+      sim.x += sim.vx * dt * FLIGHT_TEMPO_MULT;
       sim.alt = 0;
       sim.gearCompression = clamp((normalForce / weightN) * 0.65, 0, 1);
 
@@ -862,17 +872,18 @@ export function stepFlightSim(
       sim.dragN = dragN;
       sim.loadFactorG = clamp(liftN / weightN, -1.5, 4.5);
 
-      // Gentle descent gravity coupling (0.52x when diving) so descending feels calm & controlled!
+      // Gentle descent gravity coupling (0.50x when diving) + snappy cruise thrust punch!
       const gravitySlopeTerm =
-        sim.gamma < 0 ? 0.52 * weightN * Math.sin(sim.gamma) : weightN * Math.sin(sim.gamma);
+        sim.gamma < 0 ? 0.50 * weightN * Math.sin(sim.gamma) : weightN * Math.sin(sim.gamma);
 
-      const vDot = (thrustN * Math.cos(sim.alpha) - dragN - gravitySlopeTerm) / metrics.totalMass;
+      const vDot =
+        (thrustN * 1.32 * Math.cos(sim.alpha) - dragN - gravitySlopeTerm) / metrics.totalMass;
       const gammaDot =
         (liftN + thrustN * Math.sin(sim.alpha) - weightN * Math.cos(sim.gamma)) /
         Math.max(500, metrics.totalMass * vEff);
 
-      sim.speed = clamp(sim.speed + vDot * dt, 10, metrics.cruiseSpeedMs * 1.45);
-      sim.overspeedWarning = sim.speed > metrics.cruiseSpeedMs * 1.32;
+      sim.speed = clamp(sim.speed + vDot * dt, 10, metrics.cruiseSpeedMs * 1.55);
+      sim.overspeedWarning = sim.speed > metrics.cruiseSpeedMs * 1.38;
 
       const prevPitch = sim.pitch;
       sim.gamma = clamp(sim.gamma + gammaDot * dt, -0.52, 0.54);
@@ -881,8 +892,8 @@ export function stepFlightSim(
 
       sim.vx = sim.speed * Math.cos(sim.gamma);
       sim.vy = sim.speed * Math.sin(sim.gamma);
-      sim.x += sim.vx * dt;
-      sim.alt += sim.vy * dt;
+      sim.x += sim.vx * dt * FLIGHT_TEMPO_MULT;
+      sim.alt += sim.vy * dt * (FLIGHT_TEMPO_MULT * 0.85);
       sim.gearCompression = Math.max(0, sim.gearCompression - 3 * dt);
 
       // Subtle airbrake cyan/coral trail particles while holding Airbrake in flight

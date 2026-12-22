@@ -1,9 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Building2,
   Coins,
-  Cpu,
   FileSignature,
   Lock,
   Map as MapIcon,
@@ -16,6 +15,7 @@ import {
   GameSaveState,
   GameTab,
   LevelRecord,
+  MissionSpec,
   ParamKey,
 } from './types/game';
 import {
@@ -24,7 +24,7 @@ import {
   AIRLINE_ROUTES,
   AVIATION_CONTRACTS,
   GAME_VERSION,
-  MISSIONS,
+  getEffectiveMissions,
   PARAM_META,
 } from './sim/aircraftCatalog';
 import { computeAeroMetrics } from './sim/flightDynamics';
@@ -36,6 +36,7 @@ import { DesignScreen } from './components/DesignScreen';
 import { FleetScreen } from './components/FleetScreen';
 import { ContractsScreen } from './components/ContractsScreen';
 import { AdminPanel } from './components/AdminPanel';
+import { LevelEditor } from './components/LevelEditor';
 
 import { soundEngine } from './audio/soundEngine';
 
@@ -47,10 +48,47 @@ const GRADE_RANK: Record<LevelRecord['bestGrade'], number> = {
   C: 1,
 };
 
+function readHiddenRouteFromUrl(): 'admin' | 'editor' | null {
+  if (typeof window === 'undefined') return null;
+  const hash = window.location.hash.toLowerCase().replace(/^#\/?/, '');
+  const params = new URLSearchParams(window.location.search);
+  const qPage = (params.get('page') ?? '').toLowerCase();
+  if (hash === 'admin' || qPage === 'admin') return 'admin';
+  if (hash === 'editor' || hash === 'level-editor' || qPage === 'editor') return 'editor';
+  return null;
+}
+
 export const App: React.FC = () => {
   const [save, setSave] = useState<GameSaveState>(() => loadGameSave());
-  const [activeTab, setActiveTab] = useState<GameTab>('flight');
+  const [activeTab, setActiveTab] = useState<GameTab>(
+    () => readHiddenRouteFromUrl() ?? 'flight'
+  );
   const [toast, setToast] = useState<string | null>(null);
+
+  const navigateTab = useCallback((tab: GameTab) => {
+    setActiveTab(tab);
+    if (typeof window !== 'undefined') {
+      if (tab === 'admin') {
+        if (window.location.hash !== '#/admin') window.location.hash = '#/admin';
+      } else if (tab === 'editor') {
+        if (window.location.hash !== '#/editor') window.location.hash = '#/editor';
+      } else if (window.location.hash) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+    }
+  }, []);
+
+  // Sync when user opens or changes hidden hash links (#/admin or #/editor)
+  useEffect(() => {
+    const onHashChange = () => {
+      const hidden = readHiddenRouteFromUrl();
+      if (hidden) {
+        setActiveTab(hidden);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -83,8 +121,9 @@ export const App: React.FC = () => {
     return () => clearInterval(id);
   }, [save.fleet.length]);
 
+  const effectiveMissions = useMemo(() => getEffectiveMissions(save), [save]);
   const activeMission =
-    MISSIONS.find((m) => m.id === save.selectedMissionId) ?? MISSIONS[0];
+    effectiveMissions.find((m) => m.id === save.selectedMissionId) ?? effectiveMissions[0];
 
   const handleFlightComplete = useCallback(
     (result: FlightResult) => {
@@ -403,143 +442,146 @@ export const App: React.FC = () => {
     }));
   }, []);
 
+  const handleSaveCustomMissions = useCallback(
+    (nextMissions: MissionSpec[]) => {
+      setSave((prev) => ({
+        ...prev,
+        customMissions: nextMissions,
+      }));
+    },
+    []
+  );
+
   const canOpenLab = save.hangarUnlocked || save.adminOverrides.unlockAllParams;
   const fleetIncomePerMission = computeFleetMissionIncome(save);
   const contractMult = computeContractBonuses(save).flightMult;
+  const showTopBar = activeTab !== 'flight' && activeTab !== 'admin' && activeTab !== 'editor';
 
   return (
     <div className={`app-shell ${activeTab === 'flight' ? 'mode-flight' : 'mode-lab'}`}>
-      <header className="top-nav-bar">
-        <div className="brand-block">
-          <span className="brand-title">AEROCRAFT LAB</span>
-          <span className="brand-sub">// v{GAME_VERSION}</span>
-        </div>
-
-        <nav className="nav-tabs" aria-label="Main Navigation">
-          <button
-            id="tab-map"
-            className={`nav-tab ${activeTab === 'map' ? 'active' : ''}`}
-            onClick={() => {
-              soundEngine.playUiClick();
-              setActiveTab('map');
-            }}
-            title="Level & Route Map"
-          >
-            <MapIcon size={14} />
-            <span>MAP</span>
-          </button>
-          <button
-            id="tab-design"
-            className={`nav-tab ${activeTab === 'design' ? 'active' : ''}`}
-            disabled={!canOpenLab}
-            onClick={() => {
-              soundEngine.playUiClick();
-              setActiveTab('design');
-            }}
-            title={canOpenLab ? 'Aircraft Design Lab' : 'Complete Level 1 to unlock Design Lab'}
-          >
-            {canOpenLab ? <Sliders size={14} /> : <Lock size={13} />}
-            <span>DESIGN</span>
-          </button>
-          <button
-            id="tab-fleet"
-            className={`nav-tab ${activeTab === 'fleet' ? 'active' : ''} ${
-              save.airlineVaultCoins > 0 ? 'has-vault' : ''
-            }`}
-            disabled={!canOpenLab}
-            onClick={() => {
-              soundEngine.playUiClick();
-              setActiveTab('fleet');
-            }}
-            title={canOpenLab ? 'Airline Fleet Operations' : 'Complete Level 1 to unlock Fleet'}
-          >
-            {canOpenLab ? <Building2 size={14} /> : <Lock size={13} />}
-            <span>FLEET</span>
-            {save.airlineVaultCoins > 0 ? (
-              <em className="tab-count vault-badge">+$</em>
-            ) : (
-              save.fleet.length > 0 && <em className="tab-count">{save.fleet.length}</em>
-            )}
-          </button>
-          <button
-            id="tab-contracts"
-            className={`nav-tab ${activeTab === 'contracts' ? 'active' : ''}`}
-            disabled={!canOpenLab}
-            onClick={() => {
-              soundEngine.playUiClick();
-              setActiveTab('contracts');
-            }}
-            title={canOpenLab ? 'Aviation Contracts' : 'Complete Level 1 to unlock Contracts'}
-          >
-            {canOpenLab ? <FileSignature size={14} /> : <Lock size={13} />}
-            <span>DEALS</span>
-            {save.signedContracts.length > 0 && (
-              <em className="tab-count">{save.signedContracts.length}</em>
-            )}
-          </button>
-          <button
-            id="tab-admin"
-            className={`nav-tab ${activeTab === 'admin' ? 'active' : ''}`}
-            onClick={() => {
-              soundEngine.playUiClick();
-              setActiveTab('admin');
-            }}
-            title="Inspect 2nd-Order Transfer Functions & Control Theory"
-          >
-            <Cpu size={14} />
-            <span>ADMIN</span>
-          </button>
-        </nav>
-
-        <div className="nav-right-cluster">
-          <div className="nav-coins-box">
-            <Coins size={16} className="icon-gold" />
-            <div>
-              <strong>${save.coins.toLocaleString()}</strong>
-              <span>
-                COINS
-                {fleetIncomePerMission > 0
-                  ? ` • +${fleetIncomePerMission}/FLT`
-                  : contractMult > 1
-                    ? ` • ${contractMult.toFixed(2)}×`
-                    : ''}
-              </span>
-            </div>
+      {showTopBar && (
+        <header className="top-nav-bar">
+          <div className="brand-block">
+            <span className="brand-title">AEROCRAFT LAB</span>
+            <span className="brand-sub">// v{GAME_VERSION}</span>
           </div>
 
-          <button
-            id="btn-test-flight"
-            className={`btn-test-flight ${activeTab === 'flight' ? 'in-flight' : ''}`}
-            onClick={() => {
-              soundEngine.playUiClick();
-              setActiveTab('flight');
-            }}
-          >
-            <span>{activeTab === 'flight' ? 'IN FLIGHT' : 'FLY NOW'}</span>
-            <ArrowRight size={16} />
-          </button>
-        </div>
-      </header>
+          <nav className="nav-tabs" aria-label="Main Navigation">
+            <button
+              id="tab-map"
+              className={`nav-tab ${activeTab === 'map' ? 'active' : ''}`}
+              onClick={() => {
+                soundEngine.playUiClick();
+                navigateTab('map');
+              }}
+              title="Level & Route Map"
+            >
+              <MapIcon size={14} />
+              <span>MAP</span>
+            </button>
+            <button
+              id="tab-design"
+              className={`nav-tab ${activeTab === 'design' ? 'active' : ''}`}
+              disabled={!canOpenLab}
+              onClick={() => {
+                soundEngine.playUiClick();
+                navigateTab('design');
+              }}
+              title={canOpenLab ? 'Aircraft Design Lab' : 'Complete Level 1 to unlock Design Lab'}
+            >
+              {canOpenLab ? <Sliders size={14} /> : <Lock size={13} />}
+              <span>DESIGN</span>
+            </button>
+            <button
+              id="tab-fleet"
+              className={`nav-tab ${activeTab === 'fleet' ? 'active' : ''} ${
+                save.airlineVaultCoins > 0 ? 'has-vault' : ''
+              }`}
+              disabled={!canOpenLab}
+              onClick={() => {
+                soundEngine.playUiClick();
+                navigateTab('fleet');
+              }}
+              title={canOpenLab ? 'Airline Fleet Operations' : 'Complete Level 1 to unlock Fleet'}
+            >
+              {canOpenLab ? <Building2 size={14} /> : <Lock size={13} />}
+              <span>FLEET</span>
+              {save.airlineVaultCoins > 0 ? (
+                <em className="tab-count vault-badge">+$</em>
+              ) : (
+                save.fleet.length > 0 && <em className="tab-count">{save.fleet.length}</em>
+              )}
+            </button>
+            <button
+              id="tab-contracts"
+              className={`nav-tab ${activeTab === 'contracts' ? 'active' : ''}`}
+              disabled={!canOpenLab}
+              onClick={() => {
+                soundEngine.playUiClick();
+                navigateTab('contracts');
+              }}
+              title={canOpenLab ? 'Aviation Contracts' : 'Complete Level 1 to unlock Contracts'}
+            >
+              {canOpenLab ? <FileSignature size={14} /> : <Lock size={13} />}
+              <span>DEALS</span>
+              {save.signedContracts.length > 0 && (
+                <em className="tab-count">{save.signedContracts.length}</em>
+              )}
+            </button>
+          </nav>
+
+          <div className="nav-right-cluster">
+            <div className="nav-coins-box">
+              <Coins size={16} className="icon-gold" />
+              <div>
+                <strong>${save.coins.toLocaleString()}</strong>
+                <span>
+                  COINS
+                  {fleetIncomePerMission > 0
+                    ? ` • +${fleetIncomePerMission}/FLT`
+                    : contractMult > 1
+                      ? ` • ${contractMult.toFixed(2)}×`
+                      : ''}
+                </span>
+              </div>
+            </div>
+
+            <button
+              id="btn-test-flight"
+              className="btn-test-flight"
+              onClick={() => {
+                soundEngine.playUiClick();
+                navigateTab('flight');
+              }}
+            >
+              <span>FLY NOW</span>
+              <ArrowRight size={16} />
+            </button>
+          </div>
+        </header>
+      )}
 
       <main className="main-stage">
         {activeTab === 'map' && (
           <MapScreen
             save={save}
+            missions={effectiveMissions}
             onLaunchMission={(missionId) => {
               setSave((prev) => ({ ...prev, selectedMissionId: missionId }));
-              setActiveTab('flight');
+              navigateTab('flight');
             }}
-            onNavigate={setActiveTab}
+            onNavigate={navigateTab}
           />
         )}
 
         {activeTab === 'flight' && (
           <FlightScreen
             save={save}
+            missions={effectiveMissions}
             mission={activeMission}
             onSelectMission={(id) => setSave((prev) => ({ ...prev, selectedMissionId: id }))}
             onFlightComplete={handleFlightComplete}
-            onNavigate={setActiveTab}
+            onNavigate={navigateTab}
           />
         )}
 
@@ -551,7 +593,7 @@ export const App: React.FC = () => {
             onUpgradeParamRange={handleUpgradeParamRange}
             onResetDesign={handleResetDesign}
             onSelectOrBuyClass={handleSelectOrBuyClass}
-            onLaunchFlight={() => setActiveTab('flight')}
+            onLaunchFlight={() => navigateTab('flight')}
           />
         )}
 
@@ -596,9 +638,25 @@ export const App: React.FC = () => {
             onResetSave={() => {
               const fresh = resetGameSave();
               setSave(fresh);
-              setActiveTab('flight');
+              navigateTab('flight');
               showToast('Game save reset to Level 1 factory state.');
             }}
+            onOpenEditor={() => navigateTab('editor')}
+            onExitHidden={() => navigateTab('flight')}
+          />
+        )}
+
+        {activeTab === 'editor' && (
+          <LevelEditor
+            missions={effectiveMissions}
+            onSaveMissions={handleSaveCustomMissions}
+            onPlaytestMission={(id) => {
+              setSave((prev) => ({ ...prev, selectedMissionId: id }));
+              navigateTab('flight');
+              showToast(`Playtesting Level #${id}!`);
+            }}
+            onOpenAdmin={() => navigateTab('admin')}
+            onExitHidden={() => navigateTab('flight')}
           />
         )}
       </main>

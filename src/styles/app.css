@@ -2194,10 +2194,10 @@ button:disabled {
 
 .cyber-toast {
   position: fixed;
-  bottom: 20px;
+  top: 112px;
   left: 50%;
   transform: translateX(-50%);
-  padding: 10px 18px;
+  padding: 9px 18px;
   background: rgba(9, 21, 37, 0.96);
   border: 1.5px solid var(--lime);
   border-radius: 6px;
@@ -2208,6 +2208,9 @@ button:disabled {
   letter-spacing: 0.04em;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
   z-index: 99;
+  pointer-events: none;
+  max-width: calc(100vw - 24px);
+  text-align: center;
 }
 
 /* ============================================================================
@@ -3536,5 +3539,407 @@ button:disabled {
   }
   .map-level-strip {
     grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* ============================================================================
+   v1.3.0 FULLSCREEN FLIGHT, INVERTED PITCH, CAMERA ZOOM & LEVEL EDITOR
+   ============================================================================ */
+
+/* Inverted Yoke Pitch Puck: pulling DOWN (pitchCmd > 0) moves puck DOWN & climbs! */
+.pitch-puck.pitch-puck-inverted {
+  transform: translate(-50%, calc(-50% + var(--pitch-cmd, 0) * var(--pitch-travel, 42px)));
+}
+
+/* Fullscreen Flight Floating Navigation Pills (top-left, zero header bar!) */
+.flight-floating-nav {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  z-index: 16;
+  max-width: 290px;
+}
+
+.flt-nav-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 5px;
+  background: rgba(7, 17, 30, 0.88);
+  border: 1px solid rgba(38, 232, 255, 0.38);
+  color: var(--text-main);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+}
+
+.flt-nav-chip:hover {
+  border-color: var(--cyan);
+  background: #142f4e;
+}
+
+.flt-nav-chip.lime-chip {
+  border-color: var(--lime);
+  color: var(--lime);
+}
+
+.flt-nav-chip.gold-chip {
+  border-color: var(--amber);
+  color: var(--amber);
+}
+
+.flt-coin-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 5px;
+  background: rgba(7, 17, 30, 0.88);
+  border: 1px solid rgba(255, 200, 69, 0.4);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--lime);
+}
+
+.flt-fuel-pill {
+  width: 64px;
+  height: 22px;
+}
+
+/* Fixed Camera Zoom Controls Bar (top-right, right below quick icons) */
+.zoom-control-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  background: rgba(7, 17, 30, 0.88);
+  border: 1px solid rgba(38, 232, 255, 0.35);
+  border-radius: 6px;
+  backdrop-filter: blur(6px);
+}
+
+.zoom-btn,
+.zoom-readout-btn {
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #10243d;
+  color: var(--cyan);
+  border: 1px solid rgba(38, 232, 255, 0.25);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.zoom-btn {
+  width: 26px;
+}
+
+.zoom-readout-btn {
+  padding: 0 7px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--lime);
+}
+
+.zoom-btn:hover,
+.zoom-readout-btn:hover {
+  border-color: var(--lime);
+  color: var(--lime);
+}
+
+/* ============================================================================
+   HIDDEN LEVEL EDITOR (#/editor)
+   ============================================================================ */
+
+.editor-page-layout {
+  height: 100%;
+  overflow-y: auto;
+  padding: 14px 18px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.editor-grid {
+  display: grid;
+  grid-template-columns: 245px 1fr 315px;
+  gap: 12px;
+  flex: 1;
+  min-height: 520px;
+}
+
+.editor-col-list,
+.editor-col-canvas,
+.editor-col-props {
+  background: var(--bg-panel);
+  border: 1.5px solid var(--line-cyan);
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.editor-level-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.editor-level-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 8px 9px;
+  background: #0c1b30;
+  border: 1px solid rgba(38, 232, 255, 0.22);
+  border-radius: 6px;
+  color: var(--text-main);
+  cursor: pointer;
+  text-align: left;
+}
+
+.editor-level-item.active {
+  border-color: var(--lime);
+  background: rgba(157, 255, 71, 0.14);
+}
+
+.eli-top {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  align-items: center;
+}
+
+.eli-diff {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--cyan);
+}
+
+.editor-level-item strong {
+  font-family: var(--font-display);
+  font-size: 13px;
+}
+
+.eli-sub {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.editor-list-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.editor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.editor-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border-radius: 5px;
+  background: #0d2038;
+  color: var(--text-muted);
+  border: 1px solid rgba(38, 232, 255, 0.28);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.editor-tool-btn.active {
+  background: var(--lime);
+  color: var(--ink);
+  border-color: var(--lime);
+}
+
+.editor-tool-btn.danger.active {
+  background: var(--coral);
+  color: #ffffff;
+  border-color: var(--coral);
+}
+
+.editor-tool-btn.auto-btn {
+  margin-left: auto;
+  color: var(--cyan);
+  border-color: var(--cyan);
+}
+
+.editor-course-wrap {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(38, 232, 255, 0.3);
+  border-radius: 6px;
+  overflow: hidden;
+  background: #071324;
+}
+
+.editor-canvas-hint {
+  padding: 5px 10px;
+  background: rgba(16, 35, 59, 0.85);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--cyan);
+  border-bottom: 1px solid rgba(38, 232, 255, 0.2);
+}
+
+.editor-course-canvas {
+  width: 100%;
+  height: 245px;
+  display: block;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.editor-course-stats {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 10px;
+  background: rgba(6, 14, 25, 0.92);
+  border-top: 1px solid rgba(38, 232, 255, 0.2);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.editor-mini-map-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.editor-mini-map-svg {
+  width: 100%;
+  height: 155px;
+  border-radius: 6px;
+  border: 1px solid rgba(38, 232, 255, 0.28);
+  cursor: crosshair;
+}
+
+.editor-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.editor-form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.editor-form-grid label.span-2 {
+  grid-column: span 2;
+}
+
+.editor-form-grid span {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-muted);
+}
+
+.editor-form-grid input,
+.editor-form-grid select,
+.editor-form-grid textarea,
+.editor-json-textarea {
+  width: 100%;
+  background: #071324;
+  color: var(--text-main);
+  border: 1px solid rgba(38, 232, 255, 0.32);
+  border-radius: 4px;
+  padding: 5px 7px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.editor-json-textarea {
+  margin-bottom: 10px;
+  resize: vertical;
+}
+
+/* Mobile Responsive Polish for v1.3.0 (4-tab top nav since ADMIN is hidden + fullscreen flight HUD) */
+@media (max-width: 1120px) {
+  .editor-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) and (orientation: portrait), (max-width: 559px) {
+  .nav-tabs {
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+  }
+  .nav-tab {
+    font-size: 10px;
+    padding: 0 4px;
+    gap: 4px;
+  }
+  .flight-floating-nav {
+    top: 8px;
+    left: 8px;
+    max-width: calc(100vw - 16px);
+  }
+  .hud-top-center {
+    top: 42px;
+  }
+  .hud-top-right {
+    top: 146px;
+    right: 8px;
+  }
+  .quick-launch-banner {
+    top: 34%;
+  }
+}
+
+@media (max-height: 520px) and (min-width: 560px) {
+  .flight-floating-nav {
+    top: 6px;
+    left: 8px;
+    max-width: 240px;
+  }
+  .flt-nav-chip,
+  .flt-coin-pill {
+    height: 24px;
+    font-size: 10px;
+    padding: 0 7px;
+  }
+  .flt-fuel-pill {
+    display: none;
+  }
+  .zoom-control-bar {
+    padding: 2px;
+  }
+  .zoom-btn,
+  .zoom-readout-btn {
+    height: 22px;
+  }
+  .zoom-btn {
+    width: 22px;
   }
 }

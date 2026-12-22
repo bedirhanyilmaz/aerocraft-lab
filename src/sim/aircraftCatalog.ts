@@ -10,7 +10,7 @@ import {
   ParamUnlockState,
 } from '../types/game';
 
-export const GAME_VERSION = '1.2.0';
+export const GAME_VERSION = '1.3.0';
 
 export const PARAM_ORDER: ParamKey[] = [
   'cgPos',
@@ -292,16 +292,19 @@ export const MISSIONS: MissionSpec[] = [
     title: 'Neon Ring Maiden Run',
     origin: 'Coastal Port 07',
     destination: 'Bay Deck Alpha',
-    distanceM: 2450,
+    distanceM: 2800,
     targetAltMin: 150,
     targetAltMax: 300,
-    runwayLengthM: 1650,
+    runwayLengthM: 1700,
     windStrength: 0.25,
-    maxLandingSinkMs: 4.5,
+    maxLandingSinkMs: 4.6,
     baseReward: 780,
     difficulty: 'TRAINING',
     description:
-      'Take off, blast through the Neon Rings, use AIRBRAKE on descent, and touch down on the green PERFECT deck! Factory CG makes pitch bouncy.',
+      'Take off, blast through the Neon Rings, hold AIRBRAKE on descent, and touch down on the green PERFECT deck! Factory CG makes pitch bouncy.',
+    mapX: 118,
+    mapY: 300,
+    mapSector: 'SECTOR 01 • BAY COAST',
   },
   {
     id: 2,
@@ -309,16 +312,19 @@ export const MISSIONS: MissionSpec[] = [
     title: 'Neon Spire Dash',
     origin: 'Bay Deck Alpha',
     destination: 'Neon Spire Strip',
-    distanceM: 3050,
+    distanceM: 3400,
     targetAltMin: 180,
     targetAltMax: 360,
-    runwayLengthM: 1580,
+    runwayLengthM: 1620,
     windStrength: 0.45,
-    maxLandingSinkMs: 3.7,
+    maxLandingSinkMs: 3.8,
     baseReward: 1450,
     difficulty: 'COMMUTER',
     description:
       'Put your tuned CG & tail to the test! Chain Coin Rings for ×5 Combo and use Airbrake to nail a smooth flare.',
+    mapX: 268,
+    mapY: 228,
+    mapSector: 'SECTOR 02 • NEON SPIRE',
   },
   {
     id: 3,
@@ -326,16 +332,19 @@ export const MISSIONS: MissionSpec[] = [
     title: 'Harbor Thermal Slalom',
     origin: 'Neon Spire Strip',
     destination: 'Kuroshio Skyport',
-    distanceM: 3650,
+    distanceM: 4050,
     targetAltMin: 220,
     targetAltMax: 430,
-    runwayLengthM: 1520,
+    runwayLengthM: 1560,
     windStrength: 0.68,
-    maxLandingSinkMs: 3.3,
+    maxLandingSinkMs: 3.4,
     baseReward: 2550,
     difficulty: 'REGIONAL',
     description:
       'High-value Gold Rings hover above thermal gusts. Crisp pitch damping lets you snatch every ring and nail the ×2.5 deck.',
+    mapX: 424,
+    mapY: 280,
+    mapSector: 'SECTOR 03 • KUROSHIO',
   },
   {
     id: 4,
@@ -343,16 +352,19 @@ export const MISSIONS: MissionSpec[] = [
     title: 'Hyper-Sector Express',
     origin: 'Kuroshio Skyport',
     destination: 'Aether Deck 09',
-    distanceM: 4300,
+    distanceM: 4700,
     targetAltMin: 260,
     targetAltMax: 500,
-    runwayLengthM: 1480,
+    runwayLengthM: 1500,
     windStrength: 0.88,
-    maxLandingSinkMs: 3.0,
+    maxLandingSinkMs: 3.1,
     baseReward: 4400,
     difficulty: 'EXPRESS',
     description:
       'Fast commuter corridor with gusting wind bands and a coastal deck landing. Big L/D and Airbrake mastery pay huge!',
+    mapX: 565,
+    mapY: 170,
+    mapSector: 'SECTOR 04 • AETHER DECK',
   },
   {
     id: 5,
@@ -360,18 +372,32 @@ export const MISSIONS: MissionSpec[] = [
     title: 'Stratos VIP Grand Run',
     origin: 'Aether Deck 09',
     destination: 'Citadel Orbital Port',
-    distanceM: 5000,
+    distanceM: 5400,
     targetAltMin: 310,
     targetAltMax: 580,
-    runwayLengthM: 1450,
+    runwayLengthM: 1480,
     windStrength: 1.08,
     maxLandingSinkMs: 2.8,
     baseReward: 7800,
     difficulty: 'STRATOS',
     description:
       'Flagship cyber-liner run! Chain high-altitude Gold Rings, slice through turbulence, and butter-land on Citadel Port.',
+    mapX: 695,
+    mapY: 98,
+    mapSector: 'SECTOR 05 • CITADEL ORBITAL',
   },
 ];
+
+/**
+ * Returns the active mission roster (custom overrides + newly added levels from Level Editor,
+ * falling back to built-in MISSIONS).
+ */
+export function getEffectiveMissions(save: GameSaveState): MissionSpec[] {
+  if (save.customMissions && save.customMissions.length > 0) {
+    return save.customMissions;
+  }
+  return MISSIONS;
+}
 
 export const AIRLINE_ROUTES: AirlineRoute[] = [
   {
@@ -542,6 +568,7 @@ export function createInitialSaveState(): GameSaveState {
     totalCoinsEarned: 250,
     completedMissions: [],
     levelRecords: {},
+    customMissions: [],
     level1Completed: false,
     hangarUnlocked: false,
     selectedMissionId: 1,

@@ -11,72 +11,46 @@ import {
   Wind,
 } from 'lucide-react';
 import { GameSaveState, GameTab, MissionSpec } from '../types/game';
-import { AIRCRAFT_CLASSES, MISSIONS } from '../sim/aircraftCatalog';
+import { AIRCRAFT_CLASSES } from '../sim/aircraftCatalog';
 import { computeAeroMetrics } from '../sim/flightDynamics';
 import { soundEngine } from '../audio/soundEngine';
 
 interface MapScreenProps {
   save: GameSaveState;
+  missions: MissionSpec[];
   onLaunchMission: (missionId: number) => void;
   onNavigate: (tab: GameTab) => void;
 }
 
-// Map node coordinates on a clean 800x400 SVG Pacific Cyber-Archipelago projection
-const MAP_NODES: Record<
-  number,
-  { x: number; y: number; islandPath: string; sector: string }
-> = {
-  1: {
-    x: 118,
-    y: 300,
-    islandPath: 'M55,325 Q85,265 148,278 Q182,302 155,342 Q98,358 55,325 Z',
-    sector: 'SECTOR 01 • BAY COAST',
-  },
-  2: {
-    x: 268,
-    y: 228,
-    islandPath: 'M210,248 Q242,188 308,200 Q332,232 296,265 Q236,276 210,248 Z',
-    sector: 'SECTOR 02 • NEON SPIRE',
-  },
-  3: {
-    x: 424,
-    y: 280,
-    islandPath: 'M368,295 Q405,244 468,258 Q494,292 456,322 Q395,332 368,295 Z',
-    sector: 'SECTOR 03 • KUROSHIO',
-  },
-  4: {
-    x: 565,
-    y: 170,
-    islandPath: 'M508,186 Q545,132 612,144 Q635,178 596,208 Q535,216 508,186 Z',
-    sector: 'SECTOR 04 • AETHER DECK',
-  },
-  5: {
-    x: 695,
-    y: 98,
-    islandPath: 'M642,112 Q676,58 742,68 Q766,104 732,134 Q668,142 642,112 Z',
-    sector: 'SECTOR 05 • CITADEL ORBITAL',
-  },
-};
+function getNodeGeom(m: MissionSpec, idx: number): { x: number; y: number; islandPath: string; sector: string } {
+  const x = m.mapX ?? Math.min(725, 110 + idx * 140);
+  const y = m.mapY ?? (idx % 2 === 0 ? 280 : 175);
+  const islandPath = `M${x - 56},${y + 18} Q${x - 28},${y - 38} ${x + 34},${y - 24} Q${x + 62},${y + 6} ${x + 32},${y + 38} Q${x - 24},${y + 50} ${x - 56},${y + 18} Z`;
+  const sector = m.mapSector || `SECTOR ${String(idx + 1).padStart(2, '0')} • ${m.destination.toUpperCase()}`;
+  return { x, y, islandPath, sector };
+}
 
 export const MapScreen: React.FC<MapScreenProps> = ({
   save,
+  missions,
   onLaunchMission,
   onNavigate,
 }) => {
   const [focusedId, setFocusedId] = useState<number>(save.selectedMissionId);
 
-  const isLevelUnlocked = (id: number): boolean => {
-    if (id === 1) return true;
+  const isLevelUnlocked = (m: MissionSpec, idx: number): boolean => {
+    if (idx === 0 || m.id === 1 || m.isCustom) return true;
     if (save.adminOverrides.unlockAllParams) return true;
-    // Level 2 unlocks as soon as Level 1 test flight / Hangar unlocks; Level N unlocks after Level N-1!
-    if (id === 2) return save.hangarUnlocked || save.completedMissions.includes(1);
-    return save.completedMissions.includes(id - 1);
+    if (idx === 1) return save.hangarUnlocked || save.completedMissions.includes(missions[0].id);
+    const prevId = missions[idx - 1]?.id;
+    return prevId !== undefined && save.completedMissions.includes(prevId);
   };
 
-  const selectedMission: MissionSpec =
-    MISSIONS.find((m) => m.id === focusedId) ?? MISSIONS[0];
-  const selectedUnlocked = isLevelUnlocked(selectedMission.id);
+  const selectedIdx = Math.max(0, missions.findIndex((m) => m.id === focusedId));
+  const selectedMission: MissionSpec = missions[selectedIdx] ?? missions[0];
+  const selectedUnlocked = isLevelUnlocked(selectedMission, selectedIdx);
   const selectedRec = save.levelRecords[selectedMission.id];
+  const selectedGeom = getNodeGeom(selectedMission, selectedIdx);
 
   const activeSpec = AIRCRAFT_CLASSES[save.activeClassId];
   const activeMetrics = useMemo(
@@ -91,11 +65,11 @@ export const MapScreen: React.FC<MapScreenProps> = ({
 
   const totalStars = useMemo(
     () =>
-      MISSIONS.reduce(
+      missions.reduce(
         (acc, m) => acc + (save.levelRecords[m.id]?.bestStars ?? 0),
         0
       ),
-    [save.levelRecords]
+    [save.levelRecords, missions]
   );
 
   return (
@@ -112,7 +86,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
           <div className="map-stars-summary">
             <Star size={15} className="icon-gold" fill="currentColor" />
             <strong>
-              {totalStars} / {MISSIONS.length * 3}
+              {totalStars} / {missions.length * 3}
             </strong>
             <span>STARS</span>
           </div>
@@ -139,10 +113,8 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               </filter>
             </defs>
 
-            {/* Ocean Base */}
             <rect x="0" y="0" width="800" height="400" fill="url(#oceanGlow)" />
 
-            {/* Tactical Coordinate Grid */}
             {[100, 200, 300, 400, 500, 600, 700].map((gx) => (
               <line
                 key={`gx-${gx}`}
@@ -166,16 +138,15 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               />
             ))}
 
-            {/* Radar Sweep Concentric Rings */}
             <circle cx="400" cy="210" r="110" fill="none" stroke="rgba(38,232,255,0.09)" strokeDasharray="6 6" />
             <circle cx="400" cy="210" r="215" fill="none" stroke="rgba(38,232,255,0.07)" strokeDasharray="8 8" />
             <circle cx="400" cy="210" r="320" fill="none" stroke="rgba(38,232,255,0.05)" />
 
             {/* Stylized Neon Islands */}
-            {MISSIONS.map((m) => {
-              const node = MAP_NODES[m.id];
-              const unlocked = isLevelUnlocked(m.id);
-              const isSelected = m.id === focusedId;
+            {missions.map((m, idx) => {
+              const node = getNodeGeom(m, idx);
+              const unlocked = isLevelUnlocked(m, idx);
+              const isSelected = m.id === selectedMission.id;
               return (
                 <path
                   key={`island-${m.id}`}
@@ -188,13 +159,14 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             })}
 
             {/* Connecting Animated Flight Corridor Lines */}
-            {MISSIONS.slice(0, -1).map((m) => {
-              const a = MAP_NODES[m.id];
-              const b = MAP_NODES[m.id + 1];
-              const nextUnlocked = isLevelUnlocked(m.id + 1);
-              const isActiveLeg = focusedId === m.id + 1 || focusedId === m.id;
+            {missions.slice(0, -1).map((m, idx) => {
+              const nextM = missions[idx + 1];
+              const a = getNodeGeom(m, idx);
+              const b = getNodeGeom(nextM, idx + 1);
+              const nextUnlocked = isLevelUnlocked(nextM, idx + 1);
+              const isActiveLeg = selectedMission.id === nextM.id || selectedMission.id === m.id;
               return (
-                <g key={`leg-${m.id}`}>
+                <g key={`leg-${m.id}-${nextM.id}`}>
                   <path
                     d={`M ${a.x} ${a.y} Q ${(a.x + b.x) / 2} ${(a.y + b.y) / 2 - 28} ${b.x} ${b.y}`}
                     fill="none"
@@ -214,12 +186,12 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             })}
 
             {/* Interactive Level Nodes */}
-            {MISSIONS.map((m) => {
-              const node = MAP_NODES[m.id];
-              const unlocked = isLevelUnlocked(m.id);
+            {missions.map((m, idx) => {
+              const node = getNodeGeom(m, idx);
+              const unlocked = isLevelUnlocked(m, idx);
               const cleared = save.completedMissions.includes(m.id);
               const rec = save.levelRecords[m.id];
-              const isSelected = m.id === focusedId;
+              const isSelected = m.id === selectedMission.id;
               const nodeColor = isSelected
                 ? '#9dff47'
                 : cleared
@@ -238,7 +210,6 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                     setFocusedId(m.id);
                   }}
                 >
-                  {/* Selection Halo */}
                   {isSelected && (
                     <circle
                       cx={node.x}
@@ -269,10 +240,9 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                     fontWeight="700"
                     fontSize="13"
                   >
-                    {unlocked ? `0${m.id}` : '🔒'}
+                    {unlocked ? String(idx + 1).padStart(2, '0') : '🔒'}
                   </text>
 
-                  {/* Node Label Plate */}
                   <rect
                     x={node.x - 62}
                     y={node.y + 23}
@@ -306,7 +276,9 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                     {rec
                       ? `${'★'.repeat(rec.bestStars)}${'☆'.repeat(3 - rec.bestStars)} • ${rec.bestGrade}`
                       : unlocked
-                        ? 'READY TO FLY'
+                        ? m.isCustom
+                          ? 'CUSTOM LEVEL'
+                          : 'READY TO FLY'
                         : 'LOCKED'}
                   </text>
                 </g>
@@ -315,12 +287,12 @@ export const MapScreen: React.FC<MapScreenProps> = ({
           </svg>
         </div>
 
-        {/* Quick Horizontal Level Selector Pills (great for fast mobile tapping!) */}
+        {/* Quick Horizontal Level Selector Pills */}
         <div className="map-level-strip">
-          {MISSIONS.map((m) => {
-            const unlocked = isLevelUnlocked(m.id);
+          {missions.map((m, idx) => {
+            const unlocked = isLevelUnlocked(m, idx);
             const rec = save.levelRecords[m.id];
-            const active = m.id === focusedId;
+            const active = m.id === selectedMission.id;
             return (
               <button
                 key={m.id}
@@ -338,6 +310,8 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                     <Lock size={11} />
                   ) : rec ? (
                     `${'★'.repeat(rec.bestStars)}${'☆'.repeat(3 - rec.bestStars)}`
+                  ) : m.isCustom ? (
+                    'CUSTOM'
                   ) : (
                     'NEW'
                   )}
@@ -351,7 +325,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       {/* RIGHT / BOTTOM: SELECTED LEVEL BRIEFING & LAUNCH PANEL */}
       <aside className="map-briefing-panel">
         <div className="briefing-head">
-          <span className="admin-kicker">{MAP_NODES[selectedMission.id].sector}</span>
+          <span className="admin-kicker">{selectedGeom.sector}</span>
           <div className="briefing-title-row">
             <h3>
               {selectedMission.code}: {selectedMission.title}

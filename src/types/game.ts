@@ -1,4 +1,4 @@
-export type GameTab = 'map' | 'flight' | 'design' | 'fleet' | 'contracts' | 'admin';
+export type GameTab = 'map' | 'flight' | 'design' | 'fleet' | 'contracts' | 'admin' | 'editor';
 
 export type ParamKey =
   | 'cgPos'
@@ -129,6 +129,23 @@ export interface AeroMetrics {
   stabilityLabel: 'OPTIMAL' | 'STABLE' | 'OSCILLATORY' | 'SLUGGISH' | 'CRITICAL';
 }
 
+export interface MissionRingDef {
+  id: number;
+  xOffsetM: number; // distance from departureRunwayEndX
+  alt: number;
+  radiusM: number;
+  kind: 'cyan' | 'gold' | 'approach';
+  baseCoins: number;
+}
+
+export interface MissionWindDef {
+  xStartOffsetM: number; // distance from departureRunwayEndX
+  xEndOffsetM: number;
+  altMin: number;
+  altMax: number;
+  strength: number;
+}
+
 export interface MissionSpec {
   id: number;
   code: string;
@@ -139,11 +156,18 @@ export interface MissionSpec {
   targetAltMin: number;
   targetAltMax: number;
   runwayLengthM: number;
-  windStrength: number;    // turbulence gust factor
+  windStrength: number;
   maxLandingSinkMs: number;
   baseReward: number;
   difficulty: 'TRAINING' | 'COMMUTER' | 'REGIONAL' | 'EXPRESS' | 'STRATOS';
   description: string;
+  // Optional editor-placed map coordinates & custom course elements
+  mapX?: number;
+  mapY?: number;
+  mapSector?: string;
+  customRings?: MissionRingDef[];
+  customWindBands?: MissionWindDef[];
+  isCustom?: boolean;
 }
 
 export interface FlightResult {
@@ -239,6 +263,7 @@ export interface GameSaveState {
   totalCoinsEarned: number;
   completedMissions: number[];
   levelRecords: Record<number, LevelRecord>;
+  customMissions: MissionSpec[]; // Full editable mission roster (built-in overrides + newly added levels)
   level1Completed: boolean;
   hangarUnlocked: boolean;
   selectedMissionId: number;

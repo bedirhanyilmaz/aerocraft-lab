@@ -17,6 +17,9 @@ export function loadGameSave(): GameSaveState {
         ...base.levelRecords,
         ...(parsed.levelRecords ?? {}),
       },
+      customMissions: Array.isArray(parsed.customMissions)
+        ? parsed.customMissions
+        : base.customMissions,
       designsByClass: {
         ...base.designsByClass,
         ...(parsed.designsByClass ?? {}),

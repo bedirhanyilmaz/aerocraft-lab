@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
   Activity,
+  ArrowLeft,
   Coins,
   Cpu,
   RotateCcw,
   ShieldAlert,
+  Sparkles,
   Unlock,
 } from 'lucide-react';
 import { AdminOverrides, GameSaveState, SecondOrderTF } from '../types/game';
@@ -18,6 +20,8 @@ interface AdminPanelProps {
   onGrantTestCoins: (amount: number) => void;
   onUnlockAllAircraft: () => void;
   onResetSave: () => void;
+  onOpenEditor: () => void;
+  onExitHidden: () => void;
 }
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({
@@ -26,6 +30,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onGrantTestCoins,
   onUnlockAllAircraft,
   onResetSave,
+  onOpenEditor,
+  onExitHidden,
 }) => {
   const [selectedTfKey, setSelectedTfKey] = useState<'shortPeriod' | 'phugoid' | 'propulsion'>(
     'shortPeriod'
@@ -56,7 +62,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     <div className="admin-panel-layout">
       <div className="admin-header-strip">
         <div>
-          <span className="admin-kicker">CONTROL SYSTEMS & FLIGHT DYNAMICS INSPECTOR</span>
+          <span className="admin-kicker">HIDDEN DEVELOPER ROUTE // #/admin</span>
           <h2>
             <Cpu size={20} className="text-cyan" /> 2ND-ORDER TRANSFER FUNCTION ADMIN PANEL —{' '}
             <span className="text-lime">{spec.name}</span>
@@ -91,9 +97,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           >
             <span>UNLOCK ALL AIRCRAFT</span>
           </button>
+          <button id="btn-admin-editor" className="btn-cyber-lime" onClick={onOpenEditor}>
+            <Sparkles size={14} />
+            <span>LEVEL EDITOR (#/editor)</span>
+          </button>
           <button id="btn-admin-reset" className="btn-cyber-danger" onClick={onResetSave}>
             <RotateCcw size={14} />
             <span>RESET SAVE</span>
+          </button>
+          <button id="btn-admin-back" className="btn-cyber-outline" onClick={onExitHidden}>
+            <ArrowLeft size={14} />
+            <span>BACK TO GAME</span>
           </button>
         </div>
       </div>

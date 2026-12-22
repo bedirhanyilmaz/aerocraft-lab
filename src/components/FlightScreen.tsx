@@ -5,13 +5,17 @@ import {
   ArrowRight,
   Compass,
   Flame,
+  Map as MapIcon,
   Maximize2,
   Minimize2,
+  OctagonAlert,
   Pause,
   Play,
+  RefreshCw,
   RotateCcw,
   Sliders,
   Sparkles,
+  Star,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -24,7 +28,12 @@ import {
 } from '../types/game';
 import { AIRCRAFT_CLASSES, MISSIONS } from '../sim/aircraftCatalog';
 import { clamp, computeAeroMetrics } from '../sim/flightDynamics';
-import { createFlightSimState, FlightSimState, stepFlightSim } from '../sim/flightEngine';
+import {
+  createFlightSimState,
+  executeGoAround,
+  FlightSimState,
+  stepFlightSim,
+} from '../sim/flightEngine';
 import { drawFlightAircraft } from '../render/aircraftDraw';
 import { soundEngine } from '../audio/soundEngine';
 
@@ -45,6 +54,8 @@ interface HudSnapshot {
   fuelPct: number;
   throttlePct: number;
   pitchCmd: number;
+  brakeActive: boolean;
+  goAroundAvailable: boolean;
   phase: FlightSimState['phase'];
   progressPct: number;
   distToDestM: number;
@@ -76,6 +87,7 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
   const keysRef = useRef<Set<string>>(new Set());
   const draggingThrottleRef = useRef(false);
   const draggingPitchRef = useRef(false);
+  const holdingBrakeBtnRef = useRef(false);
   const reportedResultRef = useRef(false);
   const gustPulseRef = useRef(0);
 
@@ -98,7 +110,6 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
     return () => document.removeEventListener('fullscreenchange', onFs);
   }, []);
 
-  // Stop engine audio cleanly when leaving flight screen
   useEffect(() => {
     return () => {
       soundEngine.stopEngine();
@@ -113,6 +124,8 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
     fuelPct: 100,
     throttlePct: 0,
     pitchCmd: 0,
+    brakeActive: false,
+    goAroundAvailable: false,
     phase: 'TAKEOFF',
     progressPct: 0,
     distToDestM: mission.distanceM + 620,
@@ -136,6 +149,7 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
 
   const resetFlight = useCallback(() => {
     soundEngine.stopEngine();
+    holdingBrakeBtnRef.current = false;
     simRef.current = createFlightSimState(save.activeClassId, mission);
     reportedResultRef.current = false;
     setPaused(false);
@@ -147,6 +161,8 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
       fuelPct: 100,
       throttlePct: 0,
       pitchCmd: 0,
+      brakeActive: false,
+      goAroundAvailable: false,
       phase: 'TAKEOFF',
       progressPct: 0,
       distToDestM: simRef.current.destRunwayStartX - simRef.current.x,
@@ -166,22 +182,26 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
     resetFlight();
   }, [resetFlight, activeParams]);
 
-  // Keyboard bindings
+  // Keyboard bindings (W/S throttle, ArrowUp/ArrowDown pitch, B airbrake/brake, G go-around)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (['ArrowUp', 'ArrowDown', 'Space', ' '].includes(e.key)) {
         e.preventDefault();
       }
       soundEngine.unlock();
-      keysRef.current.add(e.key.toLowerCase());
-      if (e.key.toLowerCase() === 'r' && !e.metaKey && !e.ctrlKey) {
+      const k = e.key.toLowerCase();
+      keysRef.current.add(k);
+      if (k === 'r' && !e.metaKey && !e.ctrlKey) {
         resetFlight();
       }
-      if (e.key.toLowerCase() === 'p') {
+      if (k === 'p') {
         setPaused((prev) => !prev);
       }
-      if (e.key === ' ' && simRef.current.onGround && simRef.current.throttleCmd < 0.2) {
-        simRef.current.throttleCmd = 0.9;
+      if (k === 'g' && simRef.current.goAroundAvailable) {
+        executeGoAround(simRef.current, metrics);
+      }
+      if (e.key === ' ' && simRef.current.onGround && simRef.current.throttleCmd < 0.2 && !simRef.current.touchdownRecorded) {
+        simRef.current.throttleCmd = 0.92;
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -193,7 +213,7 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [resetFlight]);
+  }, [resetFlight, metrics]);
 
   const updateThrottleFromClientY = useCallback((clientY: number) => {
     const el = throttleTrackRef.current;
@@ -221,6 +241,7 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
     };
     const onPointerUp = () => {
       draggingThrottleRef.current = false;
+      holdingBrakeBtnRef.current = false;
       if (draggingPitchRef.current) {
         draggingPitchRef.current = false;
         simRef.current.pitchCmd = 0;
@@ -252,6 +273,7 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
           const keys = keysRef.current;
           if (keys.has('w')) sim.throttleCmd = clamp(sim.throttleCmd + 0.72 * dt, 0, 1);
           if (keys.has('s')) sim.throttleCmd = clamp(sim.throttleCmd - 0.72 * dt, 0, 1);
+          sim.brakeActive = holdingBrakeBtnRef.current || keys.has('b');
           if (!draggingPitchRef.current) {
             let targetPitch = 0;
             if (keys.has('arrowup')) targetPitch += 0.9;
@@ -289,6 +311,8 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
             fuelPct: Math.round((sim.fuelKg / Math.max(1, sim.fuelMaxKg)) * 100),
             throttlePct: Math.round(sim.throttleCmd * 100),
             pitchCmd: sim.pitchCmd,
+            brakeActive: sim.brakeActive,
+            goAroundAvailable: sim.goAroundAvailable,
             phase: sim.phase,
             progressPct: clamp(((sim.x - 100) / totalTrip) * 100, 0, 100),
             distToDestM: Math.max(0, Math.round(sim.destRunwayStartX - sim.x)),
@@ -344,17 +368,20 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
     return () => cancelAnimationFrame(rafId);
   }, [paused, save, activeParams, mission, metrics, showProHud, onFlightComplete, onLiveStateChange]);
 
-  // Crisp single-line dynamic pilot cue (replaces cluttered checklist!)
+  // Crisp single-line dynamic pilot cue
   const dynamicPrompt = useMemo(() => {
     if (hud.onGround && !hud.result) {
-      if (hud.phase === 'ROLLOUT') return 'BRAKING ON DECK...';
+      if (hud.phase === 'ROLLOUT') return 'HOLD BRAKE TO STOP ON DECK!';
       if (hud.iasKt < Math.round(metrics.stallSpeedKt * 0.8)) {
         return 'PUSH THROTTLE UP TO ACCELERATE!';
       }
       return 'PULL PITCH ▲ TO LIFT OFF!';
     }
+    if (hud.goAroundAvailable) {
+      return 'OVERSHOT RUNWAY — TAP GO-AROUND ↻ OR FLY ON TO AUTO-LOOP!';
+    }
     if (hud.phase === 'APPROACH') {
-      return 'CUT THROTTLE & FLARE ON THE GREEN ×2.5 DECK!';
+      return 'HOLD AIRBRAKE TO SLOW DOWN & LAND ON GREEN ×2.5 DECK!';
     }
     if (hud.inWindBand) {
       return 'WIND GUST ZONE — STEADY YOUR PITCH!';
@@ -386,7 +413,12 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
             }}
           >
             {MISSIONS.map((m) => {
-              const locked = m.id > 1 && !save.hangarUnlocked;
+              const locked =
+                m.id > 1 &&
+                !save.adminOverrides.unlockAllParams &&
+                !(m.id === 2
+                  ? save.hangarUnlocked || save.completedMissions.includes(1)
+                  : save.completedMissions.includes(m.id - 1));
               return (
                 <option key={m.id} value={m.id} disabled={locked}>
                   {m.code}: {m.destination} {locked ? '🔒' : ''}
@@ -411,7 +443,9 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
           <div className="tel-divider" />
           <div className="tel-item">
             <span className="tel-label">SPD</span>
-            <span className="tel-val">{hud.iasKt}</span>
+            <span className={`tel-val ${hud.brakeActive ? 'text-coral' : ''}`}>
+              {hud.iasKt} KT
+            </span>
           </div>
           <div className="tel-divider" />
           <div className="tel-item">
@@ -439,7 +473,7 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
           </span>
         </div>
 
-        {/* Dynamic Single-Line Prompt OR Active Combo Streak */}
+        {/* Dynamic Single-Line Prompt OR Active Combo Streak + Go-Around CTA */}
         <div className="hud-status-row">
           {hud.combo >= 2 && (
             <div className="combo-streak-pill">
@@ -447,15 +481,30 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
               <span>COMBO ×{hud.combo}</span>
             </div>
           )}
-          <div className={`action-prompt-pill ${hud.inWindBand ? 'prompt-wind' : ''}`}>
-            {dynamicPrompt}
+          <div className={`action-prompt-pill ${hud.inWindBand || hud.brakeActive ? 'prompt-wind' : ''}`}>
+            {hud.brakeActive
+              ? hud.onGround
+                ? 'BRAKES & REVERSE THRUST ACTIVE!'
+                : 'AIRBRAKE DEPLOYED — SHEDDING SPEED'
+              : dynamicPrompt}
           </div>
         </div>
+
+        {hud.goAroundAvailable && !hud.result && (
+          <button
+            id="btn-go-around"
+            className="btn-go-around-pill"
+            onClick={() => executeGoAround(simRef.current, metrics)}
+          >
+            <RefreshCw size={14} />
+            <span>GO-AROUND ↻ RETURN TO APPROACH</span>
+          </button>
+        )}
 
         {(hud.stallWarning || hud.overspeedWarning) && (
           <div className="flight-warning-banner">
             <AlertTriangle size={14} />
-            {hud.stallWarning ? 'STALL — ADD THROTTLE / NOSE DOWN' : 'OVERSPEED — EASE THROTTLE'}
+            {hud.stallWarning ? 'STALL — ADD THROTTLE / NOSE DOWN' : 'OVERSPEED — HOLD AIRBRAKE'}
           </div>
         )}
       </div>
@@ -519,7 +568,7 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
         )}
       </div>
 
-      {/* INSTANT 1-TAP TAKEOFF LAUNCHER (Appears when parked at 0% throttle) */}
+      {/* INSTANT 1-TAP TAKEOFF LAUNCHER */}
       {showQuickLaunch && (
         <div className="quick-launch-banner">
           <div className="ql-title">
@@ -530,8 +579,8 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
           </div>
           {mission.id === 1 && !save.hangarUnlocked && (
             <p className="ql-note">
-              Factory trim is bouncy! Fly through the <strong>Neon Rings</strong> and try to land on the{' '}
-              <strong className="text-lime">Green Deck</strong> — then unlock the Design Lab to fix it!
+              Fly through the <strong>Neon Rings</strong>, hold <strong>AIRBRAKE</strong> on descent, and
+              land on the <strong className="text-lime">Green Deck</strong>!
             </p>
           )}
           <button
@@ -549,7 +598,7 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
         </div>
       )}
 
-      {/* BOTTOM-LEFT: Tactical Cyber-Vector Vertical THROTTLE */}
+      {/* BOTTOM-LEFT: Vertical THROTTLE + Tactile AIRBRAKE / WHEEL BRAKE Hold Button */}
       <div className="control-throttle-wrap">
         <div
           ref={throttleTrackRef}
@@ -572,7 +621,7 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
         <div className="throttle-readout">
           <span className="ctrl-label">THROTTLE</span>
           <span className="ctrl-big-val">{hud.throttlePct}%</span>
-          <span className="ctrl-key-hint">DRAG / W·S</span>
+          <span className="ctrl-key-hint">W·S / B BRAKE</span>
           <div className="throttle-presets">
             <button
               onClick={() => {
@@ -585,7 +634,7 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
             <button
               onClick={() => {
                 soundEngine.unlock();
-                simRef.current.throttleCmd = 0.65;
+                simRef.current.throttleCmd = 0.6;
               }}
             >
               CRZ
@@ -599,10 +648,35 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
               MAX
             </button>
           </div>
+
+          {/* Dedicated Hold-to-Brake / Airbrake Button! */}
+          <button
+            id="btn-brake-hold"
+            className={`btn-brake-hold ${hud.brakeActive ? 'active' : ''} ${
+              hud.phase === 'ROLLOUT' || hud.phase === 'APPROACH' ? 'highlight' : ''
+            }`}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              soundEngine.unlock();
+              holdingBrakeBtnRef.current = true;
+            }}
+            onPointerUp={() => {
+              holdingBrakeBtnRef.current = false;
+            }}
+            onPointerLeave={() => {
+              holdingBrakeBtnRef.current = false;
+            }}
+            onPointerCancel={() => {
+              holdingBrakeBtnRef.current = false;
+            }}
+          >
+            <OctagonAlert size={13} />
+            <span>{hud.onGround ? 'HOLD BRAKE' : 'AIRBRAKE'}</span>
+          </button>
         </div>
       </div>
 
-      {/* BOTTOM-RIGHT: Tactical Cyber-Vector Circular PITCH / STICK */}
+      {/* BOTTOM-RIGHT: Circular PITCH / STICK */}
       <div className="control-pitch-wrap">
         <div className="pitch-header-tag">PITCH</div>
         <div
@@ -628,26 +702,36 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
         <div className="pitch-footer-hint">DRAG / ↑·↓ • {activeSpec.code}</div>
       </div>
 
-      {/* POST-FLIGHT DEBRIEF MODAL */}
+      {/* END-OF-LEVEL SUMMARY MODAL (Stars + Coins + Next Level / Restart / Map / Hangar) */}
       {hud.result && (
         <div className="flight-modal-backdrop">
           <div className="flight-debrief-card">
             <div className="debrief-header">
               <div>
                 <span className="debrief-kicker">
-                  {mission.code} // {mission.destination.toUpperCase()}
+                  {mission.code} // {mission.origin.toUpperCase()} → {mission.destination.toUpperCase()}
                 </span>
                 <h2>
                   {hud.result.crashed
                     ? hud.result.tutorialComplete
                       ? 'TEST DATA LOGGED — HANGAR UNLOCKED!'
-                      : 'ROUGH CRASH — TRY AGAIN!'
+                      : 'LANDING INCIDENT — TRY AGAIN!'
                     : hud.result.landingZone === 'PERFECT' && !hud.result.hardLanding
                       ? 'BUTTER PERFECT LANDING! ×2.5'
                       : hud.result.hardLanding
                         ? 'BOUNCY TOUCHDOWN!'
-                        : 'FLIGHT COMPLETE!'}
+                        : 'LEVEL COMPLETE!'}
                 </h2>
+                <div className="debrief-stars-row" aria-label={`${hud.result.stars} out of 3 stars`}>
+                  {[1, 2, 3].map((n) => (
+                    <Star
+                      key={n}
+                      size={20}
+                      className={hud.result && hud.result.stars >= n ? 'icon-gold' : 'star-dim'}
+                      fill={hud.result && hud.result.stars >= n ? 'currentColor' : 'none'}
+                    />
+                  ))}
+                </div>
               </div>
               <div className={`grade-badge grade-${hud.result.grade.toLowerCase()}`}>
                 {hud.result.grade}
@@ -721,29 +805,38 @@ export const FlightScreen: React.FC<FlightScreenProps> = ({
             </div>
 
             <div className="debrief-actions">
+              <button id="btn-debrief-retry" className="btn-cyber-outline" onClick={resetFlight}>
+                <RotateCcw size={15} />
+                <span>RESTART</span>
+              </button>
+              <button
+                id="btn-debrief-map"
+                className="btn-cyber-outline"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  onNavigate('map');
+                }}
+              >
+                <MapIcon size={15} />
+                <span>LEVEL MAP</span>
+              </button>
               <button
                 id="btn-debrief-design"
-                className="btn-cyber-lime"
+                className={hud.result.tutorialComplete ? 'btn-cyber-lime' : 'btn-cyber-outline'}
                 onClick={() => {
                   soundEngine.playUiClick();
                   onNavigate('design');
                 }}
               >
-                <Sliders size={16} />
-                <span>
-                  {hud.result.tutorialComplete ? 'UPGRADE PLANE NOW!' : 'TUNE IN HANGAR'}
-                </span>
+                <Sliders size={15} />
+                <span>{hud.result.tutorialComplete ? 'TUNE PLANE!' : 'HANGAR'}</span>
               </button>
-              <button id="btn-debrief-retry" className="btn-cyber-outline" onClick={resetFlight}>
-                <RotateCcw size={16} />
-                <span>FLY AGAIN</span>
-              </button>
-              {hud.result.success && nextMission && (
+              {(hud.result.success || hud.result.tutorialComplete) && nextMission && (
                 <button
                   id="btn-debrief-next"
-                  className="btn-cyber-coral"
+                  className={hud.result.tutorialComplete ? 'btn-cyber-coral' : 'btn-cyber-lime'}
                   onClick={() => {
-                    soundEngine.playUiClick();
+                    soundEngine.playUpgrade();
                     onSelectMission(nextMission.id);
                   }}
                 >

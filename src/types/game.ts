@@ -1,4 +1,4 @@
-export type GameTab = 'flight' | 'design' | 'fleet' | 'contracts' | 'admin';
+export type GameTab = 'map' | 'flight' | 'design' | 'fleet' | 'contracts' | 'admin';
 
 export type ParamKey =
   | 'cgPos'
@@ -171,7 +171,17 @@ export interface FlightResult {
   fleetIncome: number;
   totalCoins: number;
   grade: 'S' | 'A' | 'B' | 'C' | 'TEST';
+  stars: 0 | 1 | 2 | 3;
   feedback: string;
+}
+
+export interface LevelRecord {
+  bestGrade: 'S' | 'A' | 'B' | 'C' | 'TEST';
+  bestStars: 0 | 1 | 2 | 3;
+  bestRings: number;
+  ringsTotal: number;
+  bestSinkMs: number | null;
+  clears: number;
 }
 
 export interface FleetUnit {
@@ -228,6 +238,7 @@ export interface GameSaveState {
   airlineVaultCoins: number;
   totalCoinsEarned: number;
   completedMissions: number[];
+  levelRecords: Record<number, LevelRecord>;
   level1Completed: boolean;
   hangarUnlocked: boolean;
   selectedMissionId: number;

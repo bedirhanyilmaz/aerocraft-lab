@@ -13,6 +13,10 @@ export function loadGameSave(): GameSaveState {
       ...base,
       ...parsed,
       version: GAME_VERSION,
+      levelRecords: {
+        ...base.levelRecords,
+        ...(parsed.levelRecords ?? {}),
+      },
       designsByClass: {
         ...base.designsByClass,
         ...(parsed.designsByClass ?? {}),

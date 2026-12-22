@@ -6,6 +6,7 @@ import {
   Cpu,
   FileSignature,
   Lock,
+  Map as MapIcon,
   Sliders,
 } from 'lucide-react';
 import {
@@ -14,6 +15,7 @@ import {
   FlightResult,
   GameSaveState,
   GameTab,
+  LevelRecord,
   ParamKey,
 } from './types/game';
 import {
@@ -28,6 +30,7 @@ import {
 import { computeAeroMetrics } from './sim/flightDynamics';
 import { computeContractBonuses, computeFleetMissionIncome } from './sim/flightEngine';
 import { loadGameSave, resetGameSave, saveGameState } from './state/storage';
+import { MapScreen } from './components/MapScreen';
 import { FlightScreen } from './components/FlightScreen';
 import { DesignScreen } from './components/DesignScreen';
 import { FleetScreen } from './components/FleetScreen';
@@ -35,6 +38,14 @@ import { ContractsScreen } from './components/ContractsScreen';
 import { AdminPanel } from './components/AdminPanel';
 
 import { soundEngine } from './audio/soundEngine';
+
+const GRADE_RANK: Record<LevelRecord['bestGrade'], number> = {
+  S: 5,
+  A: 4,
+  B: 3,
+  TEST: 2,
+  C: 1,
+};
 
 export const App: React.FC = () => {
   const [save, setSave] = useState<GameSaveState>(() => loadGameSave());
@@ -90,8 +101,32 @@ export const App: React.FC = () => {
               : Math.min(prev.bestLandingSinkMs, result.touchdownSinkMs)
             : prev.bestLandingSinkMs;
 
+        // Update per-level best record for the Level Map!
+        const prevRec = prev.levelRecords[result.missionId];
+        const nextRecords = { ...prev.levelRecords };
+        if (result.success || result.tutorialComplete) {
+          const betterGrade =
+            !prevRec || GRADE_RANK[result.grade] >= GRADE_RANK[prevRec.bestGrade]
+              ? result.grade
+              : prevRec.bestGrade;
+          const betterSink =
+            !result.crashed && result.touchdownSinkMs > 0
+              ? prevRec?.bestSinkMs != null
+                ? Math.min(prevRec.bestSinkMs, result.touchdownSinkMs)
+                : result.touchdownSinkMs
+              : prevRec?.bestSinkMs ?? null;
+          nextRecords[result.missionId] = {
+            bestGrade: betterGrade,
+            bestStars: Math.max(prevRec?.bestStars ?? 0, result.stars) as 0 | 1 | 2 | 3,
+            bestRings: Math.max(prevRec?.bestRings ?? 0, result.ringsCollected),
+            ringsTotal: result.ringsTotal,
+            bestSinkMs: betterSink,
+            clears: (prevRec?.clears ?? 0) + 1,
+          };
+        }
+
         if (newlyUnlockedHangar) {
-          showToast('DESIGN LAB UNLOCKED! Move CG forward & grow Tail Area to tame pitch bounce!');
+          showToast('DESIGN LAB & LEVEL 2 UNLOCKED! Tune CG & Tail or check the Level Map!');
         }
 
         return {
@@ -99,6 +134,7 @@ export const App: React.FC = () => {
           coins: prev.coins + result.totalCoins,
           totalCoinsEarned: prev.totalCoinsEarned + result.totalCoins,
           completedMissions: Array.from(completed),
+          levelRecords: nextRecords,
           level1Completed: prev.level1Completed || result.tutorialComplete || result.missionId === 1,
           hangarUnlocked: prev.hangarUnlocked || result.tutorialComplete || result.success,
           flightsLogged: prev.flightsLogged + 1,
@@ -381,6 +417,18 @@ export const App: React.FC = () => {
 
         <nav className="nav-tabs" aria-label="Main Navigation">
           <button
+            id="tab-map"
+            className={`nav-tab ${activeTab === 'map' ? 'active' : ''}`}
+            onClick={() => {
+              soundEngine.playUiClick();
+              setActiveTab('map');
+            }}
+            title="Level & Route Map"
+          >
+            <MapIcon size={14} />
+            <span>MAP</span>
+          </button>
+          <button
             id="tab-design"
             className={`nav-tab ${activeTab === 'design' ? 'active' : ''}`}
             disabled={!canOpenLab}
@@ -424,7 +472,7 @@ export const App: React.FC = () => {
             title={canOpenLab ? 'Aviation Contracts' : 'Complete Level 1 to unlock Contracts'}
           >
             {canOpenLab ? <FileSignature size={14} /> : <Lock size={13} />}
-            <span>CONTRACTS</span>
+            <span>DEALS</span>
             {save.signedContracts.length > 0 && (
               <em className="tab-count">{save.signedContracts.length}</em>
             )}
@@ -474,6 +522,17 @@ export const App: React.FC = () => {
       </header>
 
       <main className="main-stage">
+        {activeTab === 'map' && (
+          <MapScreen
+            save={save}
+            onLaunchMission={(missionId) => {
+              setSave((prev) => ({ ...prev, selectedMissionId: missionId }));
+              setActiveTab('flight');
+            }}
+            onNavigate={setActiveTab}
+          />
+        )}
+
         {activeTab === 'flight' && (
           <FlightScreen
             save={save}
